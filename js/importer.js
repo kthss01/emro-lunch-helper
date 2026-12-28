@@ -55,9 +55,17 @@ export function findHeader(rows) {
   });
 }
 
-export function parseDate(s = '') {
+export function parseDate(s = '', now = new Date()) {
   const m = s.match(/(\d{4}|\d{2})\s*[-./년]\s*(\d{1,2})\s*[-./월]\s*(\d{1,2})/) || s.match(/^(\d{4})(\d{2})(\d{2})/);
-  if (!m) return null;
+  if (!m) {
+    // 연도 없이 '12.14'처럼 나오면 오늘 이전의 가장 가까운 날로 본다.
+    const md = s.match(/^\s*(\d{1,2})\s*[-./월]\s*(\d{1,2})(?!\d)/);
+    if (!md) return null;
+    const year = now.getFullYear();
+    const guess = (y) => parseDate(`${y}-${md[1]}-${md[2]}`);
+    const same = guess(year);
+    return same && new Date(`${same}T00:00:00`) <= now ? same : guess(year - 1);
+  }
   const y = m[1].length === 2 ? 2000 + Number(m[1]) : Number(m[1]);
   const d = new Date(y, m[2] - 1, Number(m[3]));
   if (d.getMonth() !== m[2] - 1 || d.getDate() !== Number(m[3])) return null;
@@ -84,6 +92,36 @@ const sameRecord = (a, b) => {
   if (a.approvalNo && b.approvalNo) return a.approvalNo === b.approvalNo;
   return a.merchant === b.merchant && (!a.time || !b.time || a.time === b.time);
 };
+
+/** 이미 있는 내역을 뺀다. 같은 날 같은 곳에서 같은 금액을 두 번 쓴 경우를 위해 건수까지 맞춰 본다. */
+export function newOnly(records, existing) {
+  const rest = [...existing];
+  return records.filter((r) => {
+    const i = rest.findIndex((e) => sameRecord(e, r));
+    if (i < 0) return true;
+    rest.splice(i, 1);
+    return false;
+  });
+}
+
+/**
+ * 화면에서 읽은 표들에서 사용 내역 표를 찾는다.
+ * 머리글과 본문이 서로 다른 표로 나뉜 화면(고정 머리글)은 바로 뒤 표와 합친다.
+ */
+export function findReceiptTables(tables) {
+  const width = (rows) => Math.max(0, ...rows.map((r) => r.length));
+  const found = [];
+  tables.forEach((rows, i) => {
+    const at = findHeader(rows);
+    if (at < 0) return;
+    const mapping = guessMapping(rows[at]);
+    if (mapping.date === undefined || mapping.amount === undefined) return;
+    let body = rows.slice(at + 1);
+    if (!body.length && tables[i + 1] && findHeader(tables[i + 1]) < 0 && [0, 1].includes(rows[at].length - width(tables[i + 1]))) body = tables[i + 1];
+    if (body.length) found.push({ header: rows[at], mapping, body });
+  });
+  return found;
+}
 
 export function toRecords(rows, mapping, settings, existing = []) {
   const out = [];

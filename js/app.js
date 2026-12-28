@@ -1,26 +1,15 @@
 import * as C from './calc.js';
 import { HOLIDAYS, hasHolidayData } from './holidays.js';
+import { h } from './dom.js';
 import * as I from './importer.js';
 import * as store from './store.js';
+import { MARK, fromLink } from './transfer.js';
 
 const BIZPLAY = 'https://www.bizplay.co.kr/';
 const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
 const STATUS = { submitted: '결재 중', approved: '완료', rejected: '반려' };
 
 /* ── 도구 ───────────────────────────────── */
-// 문자열은 항상 텍스트 노드로 넣는다(붙여넣은 내용이 HTML로 실행되지 않도록 innerHTML 을 쓰지 않는다).
-function h(tag, props = {}, ...children) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(props || {})) {
-    if (v === undefined || v === null || v === false) continue;
-    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
-    else if (k === 'class') el.className = v;
-    else if (['value', 'checked', 'selected'].includes(k)) el[k] = v;
-    else el.setAttribute(k, v === true ? '' : v);
-  }
-  el.append(...children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false));
-  return el;
-}
 const $ = (s) => document.querySelector(s);
 const uid = () => crypto.randomUUID();
 const num = (n) => n.toLocaleString('ko-KR');
@@ -199,6 +188,7 @@ function homeView() {
   return [
     h('div', { class: 'head' }, monthNav(), btn('추가', () => recordDialog(null, defaultDate()), 'primary')),
     ticket,
+    data.syncedAt && ui.ym === nowYm && h('p', { class: 'muted small synced' }, `${dayLabel(data.syncedAt)}에 가져온 비즈플레이 내역 기준`),
     s.limit === null && notice('', '중식대 기준 금액을 넣으면 한도와 하루 사용 가능 금액을 계산해요.', '설정하기', goTab('settings')),
     !hasHolidayData(lastDay) && notice('warn', `${lastDay.slice(0, 4)}년 공휴일 정보가 없어 평일을 모두 근무일로 계산했어요. 달력에서 휴무로 바꿔 주세요.`),
     s.over && notice('bad', `한도를 ${won(-s.remaining)} 넘었어요.`),
@@ -248,6 +238,7 @@ function importDialog() {
     const first = () => {
       const area = h('textarea', { rows: 7, placeholder: '사용일자\t가맹점명\t합계금액\n2026-12-01\t김밥집\t9,000' });
       const next = () => {
+        if (area.value.includes(MARK)) { close(); receiveLink(area.value); return; }
         const rows = I.parseTable(area.value);
         if (!rows.length) { toast('붙여넣은 내용이 없어요.'); return; }
         second(rows);
@@ -303,6 +294,31 @@ function importDialog() {
     first();
     return wrap;
   });
+}
+
+/* ── PC에서 보낸 링크 받기 ───────────────── */
+async function receiveLink(text) {
+  let got;
+  try { got = await fromLink(text); } catch (e) { toast(e.message); return; }
+  const fresh = I.newOnly(got.records, data.records);
+  const setup = !data.settings.dailyAmount && data.settings.limitMode === 'daily' && got.dailyAmount > 0;
+  const lunch = fresh.filter((r) => r.category === 'lunch').length;
+  confirmDialog('비즈플레이 내역 받기', [
+    `${got.records.length}건 중 새 내역 ${fresh.length}건${fresh.length ? ` (중식대 ${lunch}건)` : ''}을 저장할까요?`,
+    setup && `중식대 기준도 1일 ${won(got.dailyAmount)}, 매월 ${got.startDay}일 시작으로 맞춥니다.`,
+  ].filter(Boolean), '저장', () => {
+    if (setup) Object.assign(data.settings, { dailyAmount: got.dailyAmount, startDay: got.startDay });
+    for (const r of fresh) data.records.push({ id: uid(), ...r });
+    if (got.date > data.syncedAt) data.syncedAt = got.date;
+    Object.assign(ui, { tab: 'home', ym: currentPeriod(), selected: null });
+    commit(fresh.length ? `${fresh.length}건 저장했어요` : '이미 최신 내역이에요');
+  });
+}
+function takeHash() {
+  if (!location.hash.startsWith(MARK)) return;
+  const text = location.hash;
+  history.replaceState(null, '', location.pathname + location.search); // 방문 기록에 내역이 남지 않게 지운다
+  receiveLink(text);
 }
 
 /* ── 결재 ───────────────────────────────── */
@@ -430,8 +446,10 @@ function start() {
   }
   ui.ym = currentPeriod();
   render();
+  takeHash();
 }
 start();
+addEventListener('hashchange', () => { if (data) takeHash(); });
 // 다른 탭에서 바꾼 내용을 덮어쓰지 않도록 다시 읽는다.
 addEventListener('storage', (e) => { if (e.key === null || e.key.startsWith('emro-lunch-helper')) { document.querySelectorAll('dialog').forEach((d) => d.close()); ui.selected = null; start(); } });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

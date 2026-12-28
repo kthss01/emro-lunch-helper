@@ -13,7 +13,7 @@ export const defaultSettings = () => ({
   template: '{월}월 중식대 ({일수}일)',
   dayOverrides: {},
 });
-export const emptyData = () => ({ version: 1, settings: defaultSettings(), records: [], reports: [] });
+export const emptyData = () => ({ version: 1, syncedAt: '', settings: defaultSettings(), records: [], reports: [] });
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
@@ -46,7 +46,7 @@ export function sanitize(raw) {
       status: ['submitted', 'approved', 'rejected'].includes(p.status) ? p.status : 'submitted',
     };
   });
-  return { version: 1, settings, records, reports };
+  return { version: 1, syncedAt: YMD.test(raw.syncedAt) ? raw.syncedAt : '', settings, records, reports };
 }
 
 export function load() {
