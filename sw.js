@@ -1,8 +1,8 @@
 // 온라인이면 항상 최신 파일, 오프라인이면 마지막으로 받은 파일을 쓴다.
 const PREFIX = 'emro-lunch-helper-';
-const CACHE = `${PREFIX}v3`;
+const CACHE = `${PREFIX}v4`;
 const INBOX = 'emro-lunch-inbox'; // 공유받은 문자를 앱이 꺼내 갈 때까지만 둔다
-const FILES = ['./', 'css/app.css', 'js/app.js', 'js/calc.js', 'js/dom.js', 'js/holidays.js', 'js/importer.js', 'js/sms.js', 'js/store.js', 'js/transfer.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png'];
+const FILES = ['./', 'css/app.css', 'js/app.js', 'js/calc.js', 'js/dom.js', 'js/holidays.js', 'js/importer.js', 'js/inbox.js', 'js/sms.js', 'js/store.js', 'js/transfer.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
   self.skipWaiting();

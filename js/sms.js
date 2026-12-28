@@ -69,6 +69,16 @@ function parseOne(message, settings, now) {
   };
 }
 
+/** 어느 카드의 문자인지. 카드사와 문자에 적힌 끝자리만 쓴다. 예: '신한법인카드 1234', 없으면 발신 번호. */
+export function cardOf(message, from = '') {
+  const s = message.replace(TAG, '');
+  const issuer = s.match(new RegExp(`(?<![가-힣A-Za-z])${ISSUER}(?=[\\s\\d(\\]]|법인|기업|개인|신용|체크|공용|카드|승인|취소)`))?.[0];
+  const digits = (s.match(/\d{4}-[\d*]{4}-[\d*]{4}-(\d{4})/) || s.match(/\(\s*(?=[^)]*\d)([\d*xX]{3,8})\s*\)/)
+    || s.match(/(?<!\d)((?=[\d*]*\d)\d*\*[\d*]*)/) || s.match(new RegExp(`(?:카드|${ISSUER})\\s*(\\d{4})(?!\\d)`)))?.[1];
+  if (!issuer && !digits) return from ? `발신 ${from}` : '알 수 없는 카드';
+  return `${issuer || ''}${/법인/.test(s) ? '법인' : ''}카드${digits ? ` ${digits}` : ''}`;
+}
+
 /** 문자 한 통 또는 여러 통. 결제 문자가 아닌 것은 뺀다. */
 export function parseSms(text, settings, now = new Date()) {
   const read = (list) => list.map((m) => parseOne(m, settings, now)).filter(Boolean);

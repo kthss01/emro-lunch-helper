@@ -12,8 +12,11 @@ export const defaultSettings = () => ({
   purpose: '중식대',
   template: '{월}월 중식대 ({일수}일)',
   dayOverrides: {},
+  autoSms: false, // 안드로이드 앱에서만 쓴다
+  smsSince: '',
+  smsCards: {}, // 카드 이름 → 회사 카드인지
 });
-export const emptyData = () => ({ version: 1, syncedAt: '', settings: defaultSettings(), records: [], reports: [] });
+export const emptyData = () => ({ version: 1, syncedAt: '', smsSeen: [], settings: defaultSettings(), records: [], reports: [] });
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
@@ -30,6 +33,8 @@ export function sanitize(raw) {
   settings.dayOverrides = Object.fromEntries(
     Object.entries(isObj(settings.dayOverrides) ? settings.dayOverrides : {}).filter(([d, k]) => YMD.test(d) && ['work', 'half', 'off'].includes(k)),
   );
+  settings.smsCards = Object.fromEntries(Object.entries(isObj(settings.smsCards) ? settings.smsCards : {}).filter(([k, v]) => k.length <= 40 && typeof v === 'boolean'));
+  if (!YMD.test(settings.smsSince)) settings.smsSince = '';
   const records = raw.records.map((r) => {
     if (!isObj(r) || !r.id || !YMD.test(r.date) || !(Number.isFinite(r.amount) && r.amount > 0)) throw new Error('사용 내역에 잘못된 값이 있습니다.');
     return {
@@ -46,7 +51,7 @@ export function sanitize(raw) {
       status: ['submitted', 'approved', 'rejected'].includes(p.status) ? p.status : 'submitted',
     };
   });
-  return { version: 1, syncedAt: YMD.test(raw.syncedAt) ? raw.syncedAt : '', settings, records, reports };
+  return { version: 1, syncedAt: YMD.test(raw.syncedAt) ? raw.syncedAt : '', smsSeen: Array.isArray(raw.smsSeen) ? raw.smsSeen.filter((k) => typeof k === 'string').slice(-1000) : [], settings, records, reports };
 }
 
 export function load() {

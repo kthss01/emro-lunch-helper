@@ -1,0 +1,58 @@
+# 안드로이드 앱을 빌드하고 가상 휴대폰에 문자를 보내 시험한다. app-<번호> 태그를 올리면 서명한 APK 를 Releases 에 올린다.
+name: android
+on:
+  push:
+    branches: [main, 'feat/**']
+    paths: ['android/**', 'js/**', 'css/**', 'index.html', 'icons/**', '.github/workflows/android.yml']
+    tags: ['app-*']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm test
+      - name: 시험용 빌드
+        run: |
+          export KEY_PASS=test-only KEY_FILE="$RUNNER_TEMP/test.p12"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=test -keyout "$RUNNER_TEMP/k.pem" -out "$RUNNER_TEMP/c.pem" 2>/dev/null
+          openssl pkcs12 -export -name app -inkey "$RUNNER_TEMP/k.pem" -in "$RUNNER_TEMP/c.pem" -out "$KEY_FILE" -passout env:KEY_PASS
+          android/build.sh 1 --debug-mode
+      - name: 가상 휴대폰 켜기
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          bin="$ANDROID_HOME/cmdline-tools/latest/bin"; image='system-images;android-34;google_apis;x86_64'
+          "$bin/sdkmanager" --install emulator platform-tools "$image" > /dev/null
+          echo no | "$bin/avdmanager" create avd -n phone -k "$image" -d pixel_6 > /dev/null
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          "$ANDROID_HOME/platform-tools/adb" wait-for-device
+          timeout 300 bash -c 'until [ "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
+      - name: 문자를 보내 시험
+        run: PATH="$ANDROID_HOME/platform-tools:$PATH" node android/test.mjs android/build/lunch.apk android/build/shots
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: shots, path: android/build/shots, retention-days: 5, if-no-files-found: ignore }
+  release:
+    if: startsWith(github.ref, 'refs/tags/app-')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: 서명한 앱 올리기
+        env:
+          KEY_P12: ${{ secrets.APP_KEY_P12 }}
+          KEY_PASS: ${{ secrets.APP_KEY_PASS }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export KEY_FILE="$RUNNER_TEMP/app.p12"
+          base64 -d <<< "$KEY_P12" > "$KEY_FILE"
+          android/build.sh "${GITHUB_REF_NAME#app-}"
+          cp android/build/lunch.apk emro-lunch-helper.apk
+          gh release create "$GITHUB_REF_NAME" emro-lunch-helper.apk --title "중식대 도우미 앱 ${GITHUB_REF_NAME#app-}" --notes '설치 방법은 README 를 참고하세요.'

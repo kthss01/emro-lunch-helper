@@ -1,0 +1,90 @@
+// 가상 휴대폰에 앱을 설치하고 지어낸 문자를 보내 자동 입력을 확인한다. 사용: node android/test.mjs <apk> <화면 저장 폴더>
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+
+const [, , apk, shots] = process.argv;
+const PKG = 'io.github.kthss01.lunch';
+mkdirSync(shots, { recursive: true });
+const adb = (...a) => execFileSync('adb', a, { encoding: 'utf8', timeout: 60000 }).trim();
+const sh = (cmd) => adb('shell', cmd);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(what, f, ms = 30000) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(500)) { const v = await Promise.resolve().then(f).catch(() => null); if (v) { console.log('ok  ', what); return v; } }
+  throw new Error(`실패: ${what}`);
+}
+const shot = (n) => writeFileSync(`${shots}/${n}.png`, execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 5e7 }));
+const pid = () => { try { return sh(`pidof ${PKG}`); } catch { return ''; } };
+
+let page;
+async function connect() {
+  page?.close();
+  adb('forward', 'tcp:9333', `localabstract:webview_devtools_remote_${pid()}`);
+  const t = (await (await fetch('http://127.0.0.1:9333/json')).json()).find((x) => x.type === 'page');
+  const ws = new WebSocket(t.webSocketDebuggerUrl);
+  await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; });
+  page = ws;
+  return true;
+}
+const js = (expression) => new Promise((ok, no) => {
+  const timer = setTimeout(() => no(new Error('응답 없음')), 5000);
+  page.onmessage = (e) => { clearTimeout(timer); const r = JSON.parse(e.data).result; if (r.exceptionDetails) no(new Error(JSON.stringify(r.exceptionDetails))); else ok(r.result.value); };
+  page.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true, userGesture: true } }));
+});
+const click = (label) => js(`(()=>{const b=[...(document.querySelector('dialog')||document).querySelectorAll('button')].find(b=>b.textContent.trim().startsWith('${label}'));b.click();return true})()`);
+const records = async () => JSON.parse(await js(`localStorage.getItem('emro-lunch-helper:v1')`)).records;
+const text = (s) => js(`document.querySelector('${s}')?.innerText||''`);
+
+const md = sh('date +%m/%d');
+const corp = (shop, won, time) => `신한법인카드(1234)승인 홍*동 ${won}원 ${md} ${time} ${shop}`;
+const sms = (from, body) => adb('emu', 'sms', 'send', from, body);
+const inbox = () => sh(`content query --uri content://sms/inbox --projection body`);
+const notes = () => sh('dumpsys notification --noredact');
+
+adb('install', '-r', apk);
+sms('15447000', corp('가상식당', '8,500', '12:10'));
+sms('15888900', `삼성5678승인 홍*동 30,000원 일시불 ${md} 12:20 가상마트`);
+sms('01000000000', '점심 같이 먹을래? 9,000원이래');
+await until('가상 휴대폰 문자함에 도착', () => /가상식당/.test(inbox()) && /가상마트/.test(inbox()));
+
+sh(`am start -W -n ${PKG}/.MainActivity`);
+await until('앱 화면 열림', () => connect());
+await until('화면 그려짐', async () => /켜기/.test(await text('#app')));
+await click('켜기');
+await until('금액이 없으면 설정으로 안내', async () => /중식대 기준/.test(await text('#app')));
+await js(`(()=>{const m=document.querySelector('input[inputmode=numeric]');m.value='10000';m.dispatchEvent(new Event('change',{bubbles:true}));const s=document.querySelector('select');s.value='14';s.dispatchEvent(new Event('change',{bubbles:true}));return 1})()`);
+await click('켜기');
+await until('권한 요청 창', () => /permissioncontroller/.test(sh('dumpsys activity activities | grep -i resumedactivity')));
+shot('1-permission');
+for (const p of ['READ_SMS', 'RECEIVE_SMS', 'POST_NOTIFICATIONS']) sh(`pm grant ${PKG} android.permission.${p}`);
+sh('input keyevent BACK');
+await sleep(1000);
+await until('권한이 있으면 카드 고르기', async () => { if (!/회사 카드 고르기/.test(await text('dialog'))) await click('켜기'); const t = await text('dialog'); return /신한법인카드 1234/.test(t) && /삼성카드 5678/.test(t); });
+shot('2-cards');
+await click('자동 확인 켜기');
+await until('받아 둔 문자에서 회사 카드만 1건', async () => { const r = await records(); return r.length === 1 && r[0].merchant === '가상식당' && r[0].amount === 8500; });
+await sleep(3000); shot('3-home');
+
+sms('15447000', corp('가상국수', '9,000', '12:15'));
+await until('앱이 열려 있을 때 온 문자', async () => (await records()).some((r) => r.merchant === '가상국수'));
+
+await sleep(6000); // 저장소가 디스크에 쓰일 시간
+page.close(); page = null;
+sh('input keyevent HOME'); await sleep(2000); sh(`am kill ${PKG}`);
+await until('앱 프로세스 종료', () => !pid());
+sms('15888900', `삼성5678승인 홍*동 5,000원 일시불 ${md} 12:30 가상문구`);
+sms('15447000', corp('가상분식', '7,000', '12:40'));
+await until('앱이 꺼져 있을 때 온 문자의 알림', () => /가상분식 7,000원 사용/.test(notes()) && /남은 중식대/.test(notes()));
+if (/가상문구/.test(notes())) throw new Error('개인 카드 문자를 알렸다');
+sh('cmd statusbar expand-notifications'); await sleep(1500); shot('4-notification'); sh('cmd statusbar collapse');
+
+sh(`am start -W -n ${PKG}/.MainActivity`);
+await until('다시 열기', () => connect());
+await until('모두 한 번씩만 3건', async () => (await records()).map((r) => r.merchant).sort().join() === '가상국수,가상분식,가상식당');
+sh(`am start -W -a android.intent.action.SEND -t text/plain -n ${PKG}/.MainActivity --es android.intent.extra.TEXT '${corp('가상카페', '4,500', '12:50').replace(/[()*]/g, (c) => c)}'`);
+await until('공유로 받은 문자', async () => /문자 내용 확인/.test(await text('dialog')));
+sh('input keyevent BACK');
+await until('뒤로 가기로 창 닫기', async () => !(await text('dialog')));
+await sleep(500); shot('5-end');
+const raw = await js(`localStorage.getItem('emro-lunch-helper:v1')`);
+if (/홍|Web발신/.test(raw)) throw new Error('원문이 저장됐다');
+console.log('ALL PASSED'); process.exit(0);

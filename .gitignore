@@ -8,3 +8,5 @@ node_modules/
 lunch-backup-*.json
 private/
 .claude/
+android/build/
+*.p12
