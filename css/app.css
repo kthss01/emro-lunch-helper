@@ -66,6 +66,7 @@ section > .head { margin-bottom: 8px; }
 a.btn { display: inline-flex; align-items: center; text-decoration: none; color: inherit; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; }
 .row.end { justify-content: flex-end; }
+.maps { align-items: center; }
 .grow { flex: 1; }
 
 .cal { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 2px; }

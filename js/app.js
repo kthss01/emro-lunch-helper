@@ -78,7 +78,7 @@ function confirmDialog(title, body, action, run, cls = 'primary') {
 
 // 누를 때만 상호를 지도 서비스로 넘긴다. 문자에는 주소가 없어 상호로 검색한다.
 const MAPS = [['네이버 지도', 'https://map.naver.com/p/search/'], ['카카오맵', 'https://map.kakao.com/?q=']];
-const mapLinks = (name) => h('div', { class: 'row' }, MAPS.map(([label, url]) => h('a', { class: 'btn', href: url + encodeURIComponent(name), target: '_blank', rel: 'noopener noreferrer' }, `${label}에서 찾기`)));
+const mapLinks = (name) => h('div', { class: 'row maps', role: 'group', 'aria-label': '지도에서 찾기' }, h('span', { class: 'muted small' }, '지도에서 찾기'), MAPS.map(([label, url]) => h('a', { class: 'btn', href: url + encodeURIComponent(name), target: '_blank', rel: 'noopener noreferrer' }, label)));
 
 /* ── 내역 입력 ──────────────────────────── */
 function recordDialog(rec, date = today(), draft = null) {
