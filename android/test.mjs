@@ -10,6 +10,13 @@ const sh = (cmd) => adb('shell', cmd);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(what, f, ms = 30000) {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(500)) { const v = await Promise.resolve().then(f).catch(() => null); if (v) { console.log('ok  ', what); return v; } }
+  // 문자는 모두 지어낸 것이라 그대로 출력해도 된다.
+  const show = (n, f) => { try { console.log(`--- ${n}\n${f()}`); } catch (e) { console.log(`--- ${n}: ${e.message}`); } };
+  show('문자함', inbox);
+  show('화면', () => sh('dumpsys activity activities | grep -iE "resumedactivity"'));
+  show('기록', () => sh('logcat -d -t 400 | grep -iE "kthss01|AndroidRuntime|chromium|SmsProvider|InboundSms|appops" | tail -40'));
+  if (page) console.log('--- 앱', await text('#app').catch((e) => e.message), await text('dialog').catch(() => ''));
+  try { shot('failed'); } catch { /* 화면을 못 찍어도 원인은 남긴다 */ }
   throw new Error(`실패: ${what}`);
 }
 const shot = (n) => writeFileSync(`${shots}/${n}.png`, execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 5e7 }));
@@ -40,6 +47,7 @@ const sms = (from, body) => adb('emu', 'sms', 'send', from, body);
 const inbox = () => sh(`content query --uri content://sms/inbox --projection body`);
 const notes = () => sh('dumpsys notification --noredact');
 
+await until('전화망 연결', () => sh('getprop gsm.operator.alpha').replace(/,/g, ''), 60000);
 adb('install', '-r', apk);
 sms('15447000', corp('가상식당', '8,500', '12:10'));
 sms('15888900', `삼성5678승인 홍*동 30,000원 일시불 ${md} 12:20 가상마트`);
@@ -48,7 +56,7 @@ sms('01000000000', '점심 같이 먹을래? 9,000원이래');
 const ago = Date.now() - 70 * 86400000, agoDay = new Date(ago).toISOString().slice(0, 10);
 adb('root'); await sleep(3000); adb('wait-for-device');
 sh('appops set com.android.shell WRITE_SMS allow; appops set --uid 0 WRITE_SMS allow || true');
-sh(`content insert --uri content://sms/inbox --bind address:s:15447000 --bind date:l:${ago} --bind body:s:'${corp('가상찌개', '9,500', '12:20').replace(md, agoDay.slice(5).replace('-', '/'))}'`);
+console.log(sh(`content insert --uri content://sms/inbox --bind address:s:15447000 --bind date:l:${ago} --bind body:s:'${corp('가상찌개', '9,500', '12:20').replace(md, agoDay.slice(5).replace('-', '/'))}' 2>&1`));
 await until('가상 휴대폰 문자함에 도착', () => ['가상식당', '가상마트', '가상찌개'].every((m) => inbox().includes(m)));
 
 sh(`am start -W -n ${PKG}/.MainActivity`);
