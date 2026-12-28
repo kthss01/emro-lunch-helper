@@ -83,8 +83,8 @@ await until('앱이 열려 있을 때 온 문자', async () => (await records())
 
 await sleep(6000); // 저장소가 디스크에 쓰일 시간
 page.close(); page = null;
-sh('input keyevent HOME'); await sleep(2000); sh(`am kill ${PKG}`);
-await until('앱 프로세스 종료', () => !pid());
+sh('input keyevent HOME');
+await until("앱 프로세스 종료", () => { sh(`am kill ${PKG}`); return !pid(); });
 sms('15888900', `삼성5678승인 홍*동 5,000원 일시불 ${md} 12:30 가상문구`);
 sms('15447000', corp('가상분식', '7,000', '12:40'));
 await until('앱이 꺼져 있을 때 온 문자의 알림', () => /가상분식 7,000원 사용/.test(notes()) && /남은 중식대/.test(notes()));
