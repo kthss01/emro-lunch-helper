@@ -45,7 +45,8 @@ const md = sh('date +%m/%d');
 const corp = (shop, won, time) => `신한법인카드(1234)승인 홍*동 ${won}원 ${md} ${time} ${shop}`;
 const sms = (from, body) => adb('emu', 'sms', 'send', from, body);
 const inbox = () => sh(`content query --uri content://sms/inbox --projection body`);
-const notes = () => sh('dumpsys notification --noredact');
+// 기본 메시지 앱도 같은 문자를 알리므로 이 앱의 알림만 본다.
+const notes = () => sh('dumpsys notification --noredact').split('NotificationRecord(').filter((n) => n.split('\n')[0].includes(PKG)).join('');
 
 await until('전화망 연결', () => sh('getprop gsm.operator.alpha').replace(/,/g, ''), 60000);
 adb('install', '-r', apk);
