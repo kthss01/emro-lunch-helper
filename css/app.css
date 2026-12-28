@@ -22,6 +22,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; touch-action: manipulation; }
 button:disabled { opacity: .45; cursor: default; }
 :focus-visible { outline: 3px solid var(--mark); outline-offset: 2px; }
+.month .year { font-size: 14px; font-weight: 500; color: var(--muted); }
 .num { font-variant-numeric: tabular-nums; }
 .muted { color: var(--muted); }
 .small { font-size: 14px; }

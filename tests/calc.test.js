@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { monthLimit, monthSummary, resolveNet, openRecords, createReport, fillTemplate, dayKind, shiftMonth, reportTotal } from '../js/calc.js';
+import { monthLimit, monthSummary, resolveNet, openRecords, createReport, fillTemplate, dayKind, shiftMonth, reportTotal, periodDays, periodOf } from '../js/calc.js';
 import { HOLIDAYS } from '../js/holidays.js';
 import { emptyData, sanitize } from '../js/store.js';
 
@@ -71,7 +71,7 @@ test('상신 뒤 취소되면 현재 합계가 달라진다', () => {
   assert.equal(p.total, 9000);
 });
 test('적요 틀 채우기와 월 이동', () => {
-  assert.equal(fillTemplate('{월}월 중식대 {일수}일 {건수}건 {합계}원', [{ date: '2026-12-01', net: 9000 }, { date: '2026-12-01', net: 1000 }]), '12월 중식대 1일 2건 10,000원');
+  assert.equal(fillTemplate('{월}월 중식대 {일수}일 {건수}건 {합계}원', [{ date: '2026-12-01', net: 9000 }, { date: '2026-12-01', net: 1000 }], { startDay: 1 }), '12월 중식대 1일 2건 10,000원');
   assert.equal(shiftMonth('2026-12', 1), '2027-01');
 });
 test('백업 검사: 형식이 다르면 거부, 모르는 필드는 제거', () => {
@@ -81,4 +81,20 @@ test('백업 검사: 형식이 다르면 거부, 모르는 필드는 제거', ()
   assert.equal(ok.settings.dailyAmount, 0);
   assert.equal('evil' in ok.settings, false);
   assert.deepEqual(ok.settings.dayOverrides, {});
+});
+test('14일 시작 정산 기간: 달과 해를 넘긴다', () => {
+  const st = { startDay: 14 };
+  const days = periodDays('2026-12', st);
+  assert.deepEqual([days[0], days.at(-1), days.length], ['2026-12-14', '2027-01-13', 31]);
+  assert.equal(periodOf('2026-12-13', st), '2026-11');
+  assert.equal(periodOf('2026-12-14', st), '2026-12');
+  assert.equal(periodOf('2027-01-13', st), '2026-12');
+  // 평일 23일 - 성탄절 - 신정
+  assert.equal(monthLimit('2026-12', make([], st).settings), 210000);
+  const s = monthSummary('2026-12', make([rec('2026-12-13', 9000), rec('2026-12-14', 8000), rec('2027-01-13', 7000)], st), '2026-12-28');
+  assert.equal(s.used, 15000);
+  assert.equal(fillTemplate('{기간} 중식대', [{ date: '2027-01-04', net: 1 }], st), '12/14~1/13 중식대');
+});
+test('정산 시작일이 범위를 벗어나면 1일로', () => {
+  assert.equal(sanitize({ version: 1, settings: { startDay: 31 }, records: [], reports: [] }).settings.startDay, 1);
 });

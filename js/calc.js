@@ -7,10 +7,19 @@ export const weekday = (ymd) => {
   const [y, m, d] = ymd.split('-').map(Number);
   return new Date(y, m - 1, d).getDay();
 };
-export function monthDays(ym) {
+/** 정산 기간의 날짜들. 기간은 시작하는 달(ym)로 부른다. 시작일이 14일이면 '2026-12' = 12/14~1/13. */
+export function periodDays(ym, settings) {
+  const start = settings.startDay || 1;
   const [y, m] = ym.split('-').map(Number);
-  const n = new Date(y, m, 0).getDate();
-  return Array.from({ length: n }, (_, i) => `${ym}-${pad(i + 1)}`);
+  const days = [];
+  const end = new Date(y, m, start);
+  for (let d = new Date(y, m - 1, start); d < end; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) days.push(toYmd(d));
+  return days;
+}
+/** 날짜가 속한 정산 기간(ym). */
+export function periodOf(ymd, settings) {
+  const ym = ymd.slice(0, 7);
+  return Number(ymd.slice(8)) >= (settings.startDay || 1) ? ym : shiftMonth(ym, -1);
 }
 export function shiftMonth(ym, delta) {
   const [y, m] = ym.split('-').map(Number);
@@ -31,11 +40,11 @@ export function isEligible(ymd, settings) {
   return kind === 'work' || (kind === 'half' && settings.halfDayCounts);
 }
 
-/** 월 한도. 기준 금액이 아직 없으면 null. */
+/** 정산 기간 한도. 기준 금액이 아직 없으면 null. */
 export function monthLimit(ym, settings) {
   if (settings.limitMode === 'monthly') return settings.monthlyAmount || null;
   if (!settings.dailyAmount) return null;
-  return settings.dailyAmount * monthDays(ym).filter((d) => isEligible(d, settings)).length;
+  return settings.dailyAmount * periodDays(ym, settings).filter((d) => isEligible(d, settings)).length;
 }
 
 const stamp = (r) => `${r.date} ${r.time || ''}`;
@@ -65,13 +74,13 @@ export function resolveNet(records) {
 export function monthSummary(ym, data, today) {
   const { settings, records } = data;
   const { net, dangling } = resolveNet(records);
-  const lunches = records.filter((r) => r.type !== 'cancel' && r.category === 'lunch' && r.date.startsWith(ym) && net.get(r.id) > 0);
+  const lunches = records.filter((r) => r.type !== 'cancel' && r.category === 'lunch' && periodOf(r.date, settings) === ym && net.get(r.id) > 0);
 
   const byDay = new Map();
   for (const r of lunches) byDay.set(r.date, (byDay.get(r.date) || 0) + net.get(r.id));
   const used = [...byDay.values()].reduce((a, b) => a + b, 0);
 
-  const workdays = monthDays(ym).filter((d) => isEligible(d, settings));
+  const workdays = periodDays(ym, settings).filter((d) => isEligible(d, settings));
   // 오늘 이미 먹었으면 오늘은 남은 날에서 뺀다.
   const left = workdays.filter((d) => d > today || (d === today && !byDay.has(d)));
   const limit = monthLimit(ym, settings);
@@ -88,7 +97,7 @@ export function monthSummary(ym, data, today) {
     perDay: remaining === null || !left.length ? null : Math.max(0, Math.floor(remaining / left.length)),
     over: remaining !== null && remaining < 0,
     willExceed: limit !== null && forecast !== null && left.length > 0 && forecast > limit,
-    dangling: records.filter((r) => dangling.has(r.id) && r.date.startsWith(ym)),
+    dangling: records.filter((r) => dangling.has(r.id) && periodOf(r.date, settings) === ym),
   };
 }
 
@@ -112,15 +121,18 @@ export function reportTotal(report, records) {
   const { net } = resolveNet(records);
   return report.recordIds.reduce((sum, id) => sum + (net.get(id) || 0), 0);
 }
-export function fillTemplate(template, rows) {
+const short = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8))}`;
+export function fillTemplate(template, rows, settings) {
+  const periods = rows.map((r) => periodOf(r.date, settings)).sort();
   const months = [...new Set(rows.map((r) => Number(r.date.slice(5, 7))))];
   const values = {
+    기간: rows.length ? `${short(periodDays(periods[0], settings)[0])}~${short(periodDays(periods.at(-1), settings).at(-1))}` : '',
     월: months.join('·'),
     일수: new Set(rows.map((r) => r.date)).size,
     건수: rows.length,
     합계: rows.reduce((s, r) => s + r.net, 0).toLocaleString('ko-KR'),
   };
-  return template.replace(/\{(월|일수|건수|합계)\}/g, (_, k) => values[k]);
+  return template.replace(/\{(기간|월|일수|건수|합계)\}/g, (_, k) => values[k]);
 }
 export function createReport(data, { id, recordIds, title, purpose, date }) {
   const open = new Map(openRecords(data).map((r) => [r.id, r]));

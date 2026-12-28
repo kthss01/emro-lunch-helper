@@ -3,6 +3,7 @@ const KEY = 'emro-lunch-helper:v1';
 
 export const defaultSettings = () => ({
   limitMode: 'daily',
+  startDay: 1,
   dailyAmount: 0,
   monthlyAmount: 0,
   halfDayCounts: true,
@@ -25,6 +26,7 @@ export function sanitize(raw) {
   const base = defaultSettings();
   const given = isObj(raw.settings) ? raw.settings : {};
   const settings = Object.fromEntries(Object.keys(base).map((k) => [k, typeof given[k] === typeof base[k] ? given[k] : base[k]]));
+  if (!Number.isInteger(settings.startDay) || settings.startDay < 1 || settings.startDay > 28) settings.startDay = 1;
   settings.dayOverrides = Object.fromEntries(
     Object.entries(isObj(settings.dayOverrides) ? settings.dayOverrides : {}).filter(([d, k]) => YMD.test(d) && ['work', 'half', 'off'].includes(k)),
   );

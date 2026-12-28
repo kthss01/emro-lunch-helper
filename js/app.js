@@ -28,6 +28,10 @@ const won = (n) => `${num(n)}원`;
 const today = () => C.toYmd(new Date());
 const dayLabel = (d) => `${Number(d.slice(5, 7))}월 ${Number(d.slice(8))}일 (${WEEK[C.weekday(d)]})`;
 const monthLabel = (ym) => `${ym.slice(0, 4)}년 ${Number(ym.slice(5))}월`;
+const md = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8))}`;
+const rangeLabel = (ym) => { const days = C.periodDays(ym, data.settings); return `${md(days[0])}~${md(days.at(-1))}`; };
+const currentPeriod = () => C.periodOf(today(), data.settings);
+const defaultDate = () => (ui.ym === currentPeriod() ? today() : C.periodDays(ui.ym, data.settings)[0]);
 
 let toastTimer;
 function toast(msg) {
@@ -49,7 +53,7 @@ function download(name, text, type = 'application/json') {
 
 /* ── 상태 ───────────────────────────────── */
 let data;
-const ui = { tab: 'home', ym: today().slice(0, 7), selected: null, purpose: null, title: null };
+const ui = { tab: 'home', ym: null, selected: null, purpose: null, title: null };
 
 function commit(msg) {
   try { store.save(data); } catch { toast('저장하지 못했어요. 브라우저 저장 공간을 확인해 주세요.'); return; }
@@ -64,7 +68,7 @@ const seg = (label, name, options, value, onchange) => h('div', { class: 'seg', 
   options.map(([v, text]) => h('label', {}, h('input', { type: 'radio', name, value: v, checked: v === value, onchange: () => onchange?.(v) }), h('span', {}, text))));
 const monthNav = () => h('div', { class: 'month' },
   h('button', { type: 'button', 'aria-label': '이전 달', onclick: () => { ui.ym = C.shiftMonth(ui.ym, -1); render(); } }, '‹'),
-  h('h1', {}, monthLabel(ui.ym)),
+  h('h1', {}, data.settings.startDay === 1 ? monthLabel(ui.ym) : [h('span', { class: 'year' }, `${ui.ym.slice(0, 4)}년 `), rangeLabel(ui.ym)]),
   h('button', { type: 'button', 'aria-label': '다음 달', onclick: () => { ui.ym = C.shiftMonth(ui.ym, 1); render(); } }, '›'));
 
 function openDialog(title, build) {
@@ -149,7 +153,7 @@ function dayDialog(date) {
 }
 
 function calendar(s) {
-  const days = C.monthDays(ui.ym);
+  const days = C.periodDays(ui.ym, data.settings);
   const cells = [...Array(C.weekday(days[0])).fill(null), ...days];
   while (cells.length % 7) cells.push(null);
   const now = today();
@@ -164,7 +168,7 @@ function calendar(s) {
       type: 'button', class: [rest && 'rest', kind === 'holiday' && 'holiday', d === now && 'today'].filter(Boolean).join(' '),
       'aria-label': [dayLabel(d), d === now && '오늘', HOLIDAYS[d] || note, spent && won(spent), over && '1일 기준 초과'].filter(Boolean).join(', '),
       onclick: () => dayDialog(d),
-    }, h('span', { class: 'd num' }, String(Number(d.slice(8))), over && h('span', { class: 'bad' }, '▲')),
+    }, h('span', { class: 'd num' }, d === days[0] && data.settings.startDay > 1 || d.endsWith('-01') && data.settings.startDay > 1 ? md(d) : String(Number(d.slice(8))), over && h('span', { class: 'bad' }, '▲')),
     spent ? h('span', { class: `a num ${over ? 'bad' : ''}` }, num(spent)) : note && h('span', { class: 'k' }, note)));
   };
   const weeks = Array.from({ length: cells.length / 7 }, (_, i) => cells.slice(i * 7, i * 7 + 7));
@@ -174,14 +178,15 @@ function calendar(s) {
 function homeView() {
   const s = C.monthSummary(ui.ym, data, today());
   const open = C.openRecords(data);
-  const nowYm = today().slice(0, 7);
-  const past = open.filter((r) => r.date.slice(0, 7) < nowYm);
+  const nowYm = currentPeriod();
+  const lastDay = C.periodDays(ui.ym, data.settings).at(-1);
+  const past = open.filter((r) => C.periodOf(r.date, data.settings) < nowYm);
   const notice = (cls, text, label, go) => h('div', { class: `notice ${cls}` }, h('span', {}, text), label && btn(label, go, 'text'));
   const goTab = (tab) => () => { ui.tab = tab; ui.selected = null; render(true); };
 
   const ticket = h('div', { class: 'ticket' },
     h('div', { class: 'ticket-main' },
-      h('p', { class: 'label' }, s.limit === null ? '이번 달 사용 금액' : s.over ? '한도 초과 금액' : '남은 중식대'),
+      h('p', { class: 'label' }, s.limit === null ? '사용 금액' : s.over ? '한도 초과 금액' : '남은 중식대'),
       h('p', { class: 'value num' }, num(s.limit === null ? s.used : Math.abs(s.remaining)), h('small', {}, '원')),
       s.limit !== null && [h('progress', { max: s.limit || 1, value: Math.min(s.used, s.limit), 'aria-label': '한도 대비 사용액' }),
         h('p', { class: 'label num' }, `${won(s.limit)} 중 ${won(s.used)} 사용`)]),
@@ -192,15 +197,15 @@ function homeView() {
     ].map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', {}, v)))));
 
   return [
-    h('div', { class: 'head' }, monthNav(), btn('추가', () => recordDialog(null, ui.ym === nowYm ? today() : `${ui.ym}-01`), 'primary')),
+    h('div', { class: 'head' }, monthNav(), btn('추가', () => recordDialog(null, defaultDate()), 'primary')),
     ticket,
     s.limit === null && notice('', '중식대 기준 금액을 넣으면 한도와 하루 사용 가능 금액을 계산해요.', '설정하기', goTab('settings')),
-    !hasHolidayData(ui.ym) && notice('warn', `${ui.ym.slice(0, 4)}년 공휴일 정보가 없어 평일을 모두 근무일로 계산했어요. 달력에서 휴무로 바꿔 주세요.`),
+    !hasHolidayData(lastDay) && notice('warn', `${lastDay.slice(0, 4)}년 공휴일 정보가 없어 평일을 모두 근무일로 계산했어요. 달력에서 휴무로 바꿔 주세요.`),
     s.over && notice('bad', `한도를 ${won(-s.remaining)} 넘었어요.`),
-    !s.over && s.willExceed && notice('warn', `지금처럼 쓰면 월말에 ${won(s.forecast - s.limit)} 초과할 것으로 보여요.`),
+    !s.over && s.willExceed && notice('warn', `지금처럼 쓰면 기간이 끝날 때 ${won(s.forecast - s.limit)} 초과할 것으로 보여요.`),
     s.dangling.length > 0 && notice('warn', `원거래를 찾지 못한 취소 ${s.dangling.length}건은 금액에 반영하지 않았어요.`, '내역 보기', goTab('records')),
-    past.length > 0 && notice('warn', `지난달까지 결재를 올리지 않은 영수증이 ${past.length}건 있어요.`, '결재로', goTab('reports')),
-    !past.length && ui.ym === nowYm && s.daysLeft <= 3 && open.length > 0 && notice('', `월말이에요. 결재 올릴 영수증이 ${open.length}건 있어요.`, '결재로', goTab('reports')),
+    past.length > 0 && notice('warn', `지난 기간에 결재를 올리지 않은 영수증이 ${past.length}건 있어요.`, '결재로', goTab('reports')),
+    !past.length && ui.ym === nowYm && s.daysLeft <= 3 && open.length > 0 && notice('', `정산 기간이 곧 끝나요. 결재 올릴 영수증이 ${open.length}건 있어요.`, '결재로', goTab('reports')),
     h('section', {}, h('div', { class: 'head' }, h('h2', {}, '달력'), h('span', { class: 'muted small' }, `근무일 ${s.workdays}일`)), calendar(s)),
   ];
 }
@@ -227,13 +232,13 @@ function trend() {
 
 function recordsView() {
   const { net, dangling } = C.resolveNet(data.records);
-  const items = data.records.filter((r) => r.date.startsWith(ui.ym)).sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`));
+  const items = data.records.filter((r) => C.periodOf(r.date, data.settings) === ui.ym).sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`));
   return [
-    h('div', { class: 'head' }, monthNav(), btn('추가', () => recordDialog(null, ui.ym === today().slice(0, 7) ? today() : `${ui.ym}-01`), 'primary')),
+    h('div', { class: 'head' }, monthNav(), btn('추가', () => recordDialog(null, defaultDate()), 'primary')),
     items.length > 0 && h('div', { class: 'head' }, h('h2', {}, `사용 내역 ${items.length}건`), btn('가져오기', importDialog, 'text')),
     items.length ? h('ul', { class: 'list' }, items.map((r) => recordItem(r, net, dangling)))
-      : h('div', { class: 'empty' }, '이 달의 사용 내역이 없어요.', h('div', { class: 'row' }, btn('표 붙여넣어 가져오기', importDialog))),
-    h('section', {}, h('div', { class: 'head' }, h('h2', {}, '최근 6개월')), trend()),
+      : h('div', { class: 'empty' }, '이 기간의 사용 내역이 없어요.', h('div', { class: 'row' }, btn('표 붙여넣어 가져오기', importDialog))),
+    h('section', {}, h('div', { class: 'head' }, h('h2', {}, '최근 6개월'), data.settings.startDay > 1 && h('span', { class: 'muted small' }, `${data.settings.startDay}일 시작 기준`)), trend()),
   ];
 }
 
@@ -272,7 +277,7 @@ function importDialog() {
         const chosen = new Set(items.filter((i) => !i.duplicate));
         const save = btn('', () => {
           for (const i of chosen) data.records.push({ id: uid(), ...i.rec });
-          ui.ym = [...chosen].map((i) => i.rec.date).sort().at(-1).slice(0, 7);
+          ui.ym = C.periodOf([...chosen].map((i) => i.rec.date).sort().at(-1), data.settings);
           ui.selected = null;
           close();
           commit(`${chosen.size}건 가져왔어요`);
@@ -303,13 +308,13 @@ function importDialog() {
 /* ── 결재 ───────────────────────────────── */
 function reportsView() {
   const open = C.openRecords(data);
-  // 월 단위로 올리는 경우가 많아 가장 오래된 미결의 달만 먼저 고른다.
-  if (!ui.selected) ui.selected = new Set(open.filter((r) => r.date.slice(0, 7) === open[0].date.slice(0, 7)).map((r) => r.id));
+  // 정산 기간 단위로 올리므로 가장 오래된 미결의 기간만 먼저 고른다.
+  if (!ui.selected) ui.selected = new Set(open.filter((r) => C.periodOf(r.date, data.settings) === C.periodOf(open[0].date, data.settings)).map((r) => r.id));
   const chosen = open.filter((r) => ui.selected.has(r.id));
   const total = chosen.reduce((s, r) => s + r.net, 0);
   // 입력 중 다시 그리면 바로 이어 누른 버튼이 사라지므로, 값은 누르는 시점에 읽는다.
   const purpose = () => ui.purpose ?? data.settings.purpose;
-  const title = () => ui.title ?? (chosen.length ? C.fillTemplate(data.settings.template, chosen) : '');
+  const title = () => ui.title ?? (chosen.length ? C.fillTemplate(data.settings.template, chosen, data.settings) : '');
   const tsv = () => ['사용일자\t가맹점\t금액\t용도\t적요', ...chosen.map((r) => [r.date, r.merchant, r.net, purpose(), title()].map((v) => String(v).replace(/[\t\n]/g, ' ').replace(/^[=+@-]/, "'$&")).join('\t'))].join('\n');
   const summary = () => [title(), `용도: ${purpose()}`, `합계: ${won(total)} (${chosen.length}건)`, '', ...chosen.map((r) => `${dayLabel(r.date)} ${r.merchant} ${won(r.net)}`)].join('\n');
 
@@ -376,6 +381,8 @@ function settingsView() {
     h('div', { class: 'panel' }, h('h2', {}, '중식대 기준'),
       seg('한도 방식', 'mode', [['daily', '1일 금액 × 근무일'], ['monthly', '월 고정 금액']], s.limitMode, (v) => set('limitMode', v, true)),
       s.limitMode === 'daily' ? field('1일 중식대 (원)', money('dailyAmount')) : field('월 중식대 (원)', money('monthlyAmount')),
+      field('정산 시작일', h('select', { onchange: (e) => { s.startDay = Number(e.target.value); ui.ym = currentPeriod(); ui.selected = null; commit('저장했어요'); } },
+        Array.from({ length: 28 }, (_, i) => h('option', { value: i + 1, selected: s.startDay === i + 1 }, i ? `매월 ${i + 1}일 ~ 다음 달 ${i}일` : '매월 1일 ~ 말일')))),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: s.halfDayCounts, onchange: (e) => set('halfDayCounts', e.target.checked) }), '반차인 날도 중식대 지급일로 계산'),
       h('p', { class: 'muted small' }, '휴가와 반차는 현황 달력에서 날짜를 눌러 지정하세요.')),
     h('section', {}, h('div', { class: 'panel' }, h('h2', {}, '가져올 때 중식대로 볼 시간'),
@@ -384,7 +391,7 @@ function settingsView() {
     h('section', {}, h('div', { class: 'panel' }, h('h2', {}, '결재 기본값'),
       field('용도', h('input', { value: s.purpose, onchange: (e) => set('purpose', e.target.value.trim()) })),
       field('적요 형식', h('input', { value: s.template, onchange: (e) => set('template', e.target.value.trim()) })),
-      h('p', { class: 'muted small' }, '{월}, {일수}, {건수}, {합계}는 선택한 영수증 값으로 바뀌어요.'))),
+      h('p', { class: 'muted small' }, '{기간}, {월}, {일수}, {건수}, {합계}는 선택한 영수증 값으로 바뀌어요.'))),
     h('section', {}, h('div', { class: 'panel' }, h('h2', {}, '데이터'),
       h('p', { class: 'small' }, '모든 내역은 이 브라우저에만 저장되고 외부로 전송되지 않아요. 브라우저 데이터를 지우면 함께 사라지니 가끔 백업해 주세요.'),
       h('div', { class: 'row' }, btn('백업 저장', () => download(`lunch-backup-${today()}.json`, JSON.stringify(data, null, 2))),
@@ -421,6 +428,7 @@ function start() {
       h('div', { class: 'row' }, btn('원본 저장', () => download('lunch-backup-broken.json', store.rawText())), btn('비우고 새로 시작', () => { store.clear(); start(); }, 'danger'))));
     return;
   }
+  ui.ym = currentPeriod();
   render();
 }
 start();
