@@ -37,7 +37,8 @@ const js = (expression) => new Promise((ok, no) => {
   page.onmessage = (e) => { clearTimeout(timer); const r = JSON.parse(e.data).result; if (r.exceptionDetails) no(new Error(JSON.stringify(r.exceptionDetails))); else ok(r.result.value); };
   page.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true, userGesture: true } }));
 });
-const click = (label) => js(`(()=>{const b=[...(document.querySelector('dialog')||document).querySelectorAll('button')].find(b=>b.textContent.trim().startsWith('${label}'));b.click();return true})()`);
+const click = async (label) => { for (let i = 0; i < 20; i++) { if (await press(label)) return; await sleep(300); } throw new Error(`버튼 없음: ${label}`); };
+const press = (label) => js(`(()=>{const b=[...(document.querySelector('dialog')||document).querySelectorAll('button')].find(b=>b.textContent.trim().startsWith('${label}'));b?.click();return !!b})()`);
 const records = async () => JSON.parse(await js(`localStorage.getItem('emro-lunch-helper:v1')`)).records;
 const text = (s) => js(`document.querySelector('${s}')?.innerText||''`);
 
