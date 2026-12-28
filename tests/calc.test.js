@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { monthLimit, monthSummary, resolveNet, openRecords, createReport, fillTemplate, dayKind, shiftMonth, reportTotal, periodDays, periodOf } from '../js/calc.js';
+import { monthLimit, monthSummary, resolveNet, dayKind, shiftMonth, periodDays, periodOf } from '../js/calc.js';
 import { HOLIDAYS } from '../js/holidays.js';
 import { emptyData, sanitize } from '../js/store.js';
 
@@ -52,26 +52,7 @@ test('취소: 원거래 월에서 차감, 부분 취소, 원거래 없는 취소
 test('중식 외 내역은 한도에서 제외', () => {
   assert.equal(monthSummary('2026-12', make([rec('2026-12-01', 9000, { category: 'other' })]), '2026-12-28').used, 0);
 });
-test('중복 상신 방지, 반려하면 다시 선택 가능', () => {
-  const d = make([rec('2026-12-01', 9000), rec('2026-12-02', 8000)]);
-  const ids = d.records.map((r) => r.id);
-  const report = createReport(d, { id: 'p1', recordIds: [ids[0], ids[0]], title: 't', purpose: 'p', date: '2026-12-28' });
-  assert.equal(report.total, 9000);
-  d.reports.push(report);
-  assert.deepEqual(openRecords(d).map((r) => r.id), [ids[1]]);
-  assert.throws(() => createReport(d, { id: 'p2', recordIds: ids, title: 't', purpose: 'p', date: '2026-12-28' }), /이미 상신/);
-  report.status = 'rejected';
-  assert.equal(openRecords(d).length, 2);
-});
-test('상신 뒤 취소되면 현재 합계가 달라진다', () => {
-  const d = make([rec('2026-12-01', 9000)]);
-  const p = createReport(d, { id: 'p', recordIds: [d.records[0].id], title: '', purpose: '', date: '2026-12-02' });
-  d.records.push(rec('2026-12-03', 9000, { type: 'cancel' }));
-  assert.equal(reportTotal(p, d.records), 0);
-  assert.equal(p.total, 9000);
-});
-test('적요 틀 채우기와 월 이동', () => {
-  assert.equal(fillTemplate('{월}월 중식대 {일수}일 {건수}건 {합계}원', [{ date: '2026-12-01', net: 9000 }, { date: '2026-12-01', net: 1000 }], { startDay: 1 }), '12월 중식대 1일 2건 10,000원');
+test('월 이동', () => {
   assert.equal(shiftMonth('2026-12', 1), '2027-01');
 });
 test('백업 검사: 형식이 다르면 거부, 모르는 필드는 제거', () => {
@@ -93,7 +74,6 @@ test('14일 시작 정산 기간: 달과 해를 넘긴다', () => {
   assert.equal(monthLimit('2026-12', make([], st).settings), 210000);
   const s = monthSummary('2026-12', make([rec('2026-12-13', 9000), rec('2026-12-14', 8000), rec('2027-01-13', 7000)], st), '2026-12-28');
   assert.equal(s.used, 15000);
-  assert.equal(fillTemplate('{기간} 중식대', [{ date: '2027-01-04', net: 1 }], st), '12/14~1/13 중식대');
 });
 test('정산 시작일이 범위를 벗어나면 1일로', () => {
   assert.equal(sanitize({ version: 1, settings: { startDay: 31 }, records: [], reports: [] }).settings.startDay, 1);

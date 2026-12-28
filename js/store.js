@@ -9,8 +9,6 @@ export const defaultSettings = () => ({
   halfDayCounts: true,
   lunchStart: '10:30',
   lunchEnd: '14:30',
-  purpose: '중식대',
-  template: '{월}월 중식대 ({일수}일)',
   dayOverrides: {},
   autoSms: false, // 안드로이드 앱에서만 쓴다
   smsSince: '',
@@ -43,6 +41,7 @@ export function sanitize(raw) {
       approvalNo: String(r.approvalNo || ''), memo: String(r.memo || ''),
     };
   });
+  // 결재 기능은 뺐다. 예전에 기록한 것이 사라지지 않게 값만 이어서 저장한다.
   const reports = raw.reports.map((p) => {
     if (!isObj(p) || !p.id || !Array.isArray(p.recordIds)) throw new Error('결재 내역에 잘못된 값이 있습니다.');
     return {

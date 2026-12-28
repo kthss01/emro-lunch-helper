@@ -8,9 +8,7 @@ import * as store from './store.js';
 import { MARK, fromLink } from './transfer.js';
 
 const native = window.LunchNative; // 안드로이드 앱에서만 있다 (android/)
-const BIZPLAY = 'https://www.bizplay.co.kr/';
 const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
-const STATUS = { submitted: '결재 중', approved: '완료', rejected: '반려' };
 
 /* ── 도구 ───────────────────────────────── */
 const $ = (s) => document.querySelector(s);
@@ -47,7 +45,7 @@ function download(name, text, type = 'application/json') {
 
 /* ── 상태 ───────────────────────────────── */
 let data;
-const ui = { tab: 'home', ym: null, selected: null, purpose: null, title: null };
+const ui = { tab: 'home', ym: null };
 
 function commit(msg) {
   try { store.save(data); } catch { toast('저장하지 못했어요. 브라우저 저장 공간을 확인해 주세요.'); return; }
@@ -78,17 +76,14 @@ function confirmDialog(title, body, action, run, cls = 'primary') {
     h('div', { class: 'row end' }, btn('취소', close), btn(action, () => { close(); run(); }, cls))));
 }
 
+// 누를 때만 상호를 지도 서비스로 넘긴다. 문자에는 주소가 없어 상호로 검색한다.
+const MAPS = [['네이버 지도', 'https://map.naver.com/p/search/'], ['카카오맵', 'https://map.kakao.com/?q=']];
+const mapLinks = (name) => h('div', { class: 'row' }, MAPS.map(([label, url]) => h('a', { class: 'btn', href: url + encodeURIComponent(name), target: '_blank', rel: 'noopener noreferrer' }, `${label}에서 찾기`)));
+
 /* ── 내역 입력 ──────────────────────────── */
 function recordDialog(rec, date = today(), draft = null) {
   const isNew = !rec;
   const r = rec || { date, time: '', merchant: '', amount: '', type: 'approve', category: 'lunch', approvalNo: '', memo: '', ...draft?.rec };
-  const locked = !isNew && C.lockedRecords(data.reports).get(r.id);
-  if (locked) {
-    openDialog('사용 내역', () => h('div', { class: 'stack' },
-      h('p', {}, `${dayLabel(r.date)} ${r.merchant}, ${won(r.amount)}`),
-      h('p', { class: 'muted' }, `‘${locked.title}’ 결의서에 묶여 있어 수정할 수 없어요. 결재 화면에서 결의서를 반려로 바꾸거나 되돌리면 수정할 수 있어요.`)));
-    return;
-  }
   const recent = [...new Set([...data.records].reverse().map((x) => x.merchant))].slice(0, 12);
   openDialog(draft ? '문자 내용 확인' : isNew ? '사용 내역 추가' : '사용 내역 수정', (close) => {
     const form = h('form', { onsubmit: (e) => {
@@ -102,6 +97,7 @@ function recordDialog(rec, date = today(), draft = null) {
       if (draft) savedFromSms([next]); else commit(isNew ? '추가했어요' : '수정했어요');
     } },
     draft?.notes.map((t) => h('p', { class: 'notice warn' }, t)),
+    !isNew && r.merchant !== '(가맹점 없음)' && mapLinks(r.merchant),
     seg('구분', 'type', [['approve', '결제'], ['cancel', '결제 취소']], r.type),
     field('금액', h('input', { name: 'amount', inputmode: 'numeric', required: true, autocomplete: 'off', value: r.amount ? num(r.amount) : '', oninput: (e) => e.target.setCustomValidity('') })),
     field('가맹점', h('input', { name: 'merchant', required: true, maxlength: 60, list: 'merchants', autocomplete: 'off', value: r.merchant })),
@@ -120,7 +116,7 @@ function recordDialog(rec, date = today(), draft = null) {
 
 /* ── 카드 승인 문자 ─────────────────────── */
 function savedFromSms(list) {
-  Object.assign(ui, { tab: 'home', ym: C.periodOf(list.map((r) => r.date).sort().at(-1), data.settings), selected: null });
+  Object.assign(ui, { tab: 'home', ym: C.periodOf(list.map((r) => r.date).sort().at(-1), data.settings) });
   const s = C.monthSummary(ui.ym, data, today());
   commit(s.remaining === null ? `${list.length}건 추가했어요` : `${list.length}건 추가했어요. ${s.over ? '한도 초과' : '남은 중식대'} ${won(Math.abs(s.remaining))}`);
 }
@@ -195,7 +191,6 @@ function syncSms() {
   if (keys.length) {
     data.records.push(...fresh.map((r) => ({ id: uid(), ...r })));
     data.smsSeen = [...data.smsSeen, ...keys].slice(-1000);
-    ui.selected = null;
   }
   // 열려 있는 입력 창 뒤의 화면만 다시 그린다.
   commit(fresh.length ? `문자에서 ${fresh.length}건 넣었어요` : '');
@@ -262,9 +257,8 @@ async function takeShared() {
 }
 
 function recordItem(r, net, dangling, showDate = true) {
-  const locked = C.lockedRecords(data.reports).get(r.id);
   const left = net.get(r.id);
-  const tags = [showDate && dayLabel(r.date), r.time, r.category === 'other' && '중식대 아님', locked && STATUS[locked.status],
+  const tags = [showDate && dayLabel(r.date), r.time, r.category === 'other' && '중식대 아님',
     r.type === 'cancel' && (dangling.has(r.id) ? '원거래를 찾지 못해 금액에 반영 안 함' : '결제 취소'),
     r.type !== 'cancel' && left === 0 && '취소됨', r.type !== 'cancel' && left > 0 && left < r.amount && '부분 취소', r.memo].filter(Boolean);
   return h('li', {}, h('button', { type: 'button', class: 'item', onclick: () => recordDialog(r) },
@@ -315,12 +309,10 @@ function calendar(s) {
 
 function homeView() {
   const s = C.monthSummary(ui.ym, data, today());
-  const open = C.openRecords(data);
   const nowYm = currentPeriod();
   const lastDay = C.periodDays(ui.ym, data.settings).at(-1);
-  const past = open.filter((r) => C.periodOf(r.date, data.settings) < nowYm);
   const notice = (cls, text, label, go) => h('div', { class: `notice ${cls}` }, h('span', {}, text), label && btn(label, go, 'text'));
-  const goTab = (tab) => () => { ui.tab = tab; ui.selected = null; render(true); };
+  const goTab = (tab) => () => { ui.tab = tab; render(true); };
 
   const ticket = h('div', { class: 'ticket' },
     h('div', { class: 'ticket-main' },
@@ -344,8 +336,6 @@ function homeView() {
     s.over && notice('bad', `한도를 ${won(-s.remaining)} 넘었어요.`),
     !s.over && s.willExceed && notice('warn', `지금처럼 쓰면 기간이 끝날 때 ${won(s.forecast - s.limit)} 초과할 것으로 보여요.`),
     s.dangling.length > 0 && notice('warn', `원거래를 찾지 못한 취소 ${s.dangling.length}건은 금액에 반영하지 않았어요.`, '내역 보기', goTab('records')),
-    past.length > 0 && notice('warn', `지난 기간에 결재를 올리지 않은 영수증이 ${past.length}건 있어요.`, '결재로', goTab('reports')),
-    !past.length && ui.ym === nowYm && s.daysLeft <= 3 && open.length > 0 && notice('', `정산 기간이 곧 끝나요. 결재 올릴 영수증이 ${open.length}건 있어요.`, '결재로', goTab('reports')),
     h('section', {}, h('div', { class: 'head' }, h('h2', {}, '달력'), h('span', { class: 'muted small' }, `근무일 ${s.workdays}일`)), calendar(s)),
   ];
 }
@@ -419,7 +409,6 @@ function importDialog() {
         const save = btn('', () => {
           for (const i of chosen) data.records.push({ id: uid(), ...i.rec });
           ui.ym = C.periodOf([...chosen].map((i) => i.rec.date).sort().at(-1), data.settings);
-          ui.selected = null;
           close();
           commit(`${chosen.size}건 가져왔어요`);
         }, 'primary');
@@ -467,7 +456,7 @@ async function receiveLink(text) {
     }
     for (const r of fresh) data.records.push({ id: uid(), ...r });
     if (got.date > data.syncedAt) data.syncedAt = got.date;
-    Object.assign(ui, { tab: 'home', ym: currentPeriod(), selected: null });
+    Object.assign(ui, { tab: 'home', ym: currentPeriod() });
     commit(fresh.length ? `${fresh.length}건 저장했어요` : '이미 최신 내역이에요');
   });
 }
@@ -476,72 +465,6 @@ function takeHash() {
   const text = location.hash;
   history.replaceState(null, '', location.pathname + location.search); // 방문 기록에 내역이 남지 않게 지운다
   receiveLink(text);
-}
-
-/* ── 결재 ───────────────────────────────── */
-function reportsView() {
-  const open = C.openRecords(data);
-  // 정산 기간 단위로 올리므로 가장 오래된 미결의 기간만 먼저 고른다.
-  if (!ui.selected) ui.selected = new Set(open.filter((r) => C.periodOf(r.date, data.settings) === C.periodOf(open[0].date, data.settings)).map((r) => r.id));
-  const chosen = open.filter((r) => ui.selected.has(r.id));
-  const total = chosen.reduce((s, r) => s + r.net, 0);
-  // 입력 중 다시 그리면 바로 이어 누른 버튼이 사라지므로, 값은 누르는 시점에 읽는다.
-  const purpose = () => ui.purpose ?? data.settings.purpose;
-  const title = () => ui.title ?? (chosen.length ? C.fillTemplate(data.settings.template, chosen, data.settings) : '');
-  const tsv = () => ['사용일자\t가맹점\t금액\t용도\t적요', ...chosen.map((r) => [r.date, r.merchant, r.net, purpose(), title()].map((v) => String(v).replace(/[\t\n]/g, ' ').replace(/^[=+@-]/, "'$&")).join('\t'))].join('\n');
-  const summary = () => [title(), `용도: ${purpose()}`, `합계: ${won(total)} (${chosen.length}건)`, '', ...chosen.map((r) => `${dayLabel(r.date)} ${r.merchant} ${won(r.net)}`)].join('\n');
-
-  const submit = () => confirmDialog('상신 완료로 기록', [
-    `${chosen.length}건, ${won(total)}을 비즈플레이에서 이미 상신했나요?`,
-    '이 앱은 결재를 직접 올리지 않아요. 비즈플레이에서 상신한 뒤 기록하면 같은 영수증을 두 번 올리는 실수를 막아 줘요.',
-  ], '상신했어요', () => {
-    try {
-      data.reports.push(C.createReport(data, { id: uid(), recordIds: chosen.map((r) => r.id), title: title(), purpose: purpose(), date: today() }));
-    } catch (e) { toast(e.message); return; }
-    ui.selected = null; ui.purpose = null; ui.title = null;
-    commit('상신 완료로 기록했어요');
-  });
-
-  return [
-    h('div', { class: 'head' }, h('h1', {}, '결재 준비'), h('a', { class: 'btn', href: BIZPLAY, target: '_blank', rel: 'noopener noreferrer' }, '비즈플레이 열기')),
-    !open.length ? h('div', { class: 'empty' }, '결재 올릴 중식대 영수증이 없어요.') : [
-      h('div', { class: 'head' }, h('h2', {}, `미결의 영수증 ${open.length}건`),
-        btn(chosen.length === open.length ? '모두 해제' : '모두 선택', () => { ui.selected = new Set(chosen.length === open.length ? [] : open.map((r) => r.id)); render(); }, 'text')),
-      h('ul', { class: 'list' }, open.map((r) => h('li', {}, h('label', { class: 'item' },
-        h('input', { type: 'checkbox', checked: ui.selected.has(r.id), 'data-key': r.id, onchange: (e) => { if (e.target.checked) ui.selected.add(r.id); else ui.selected.delete(r.id); render(); } }),
-        h('span', { class: 'grow' }, h('span', {}, r.merchant), h('span', { class: 'muted small' }, dayLabel(r.date))),
-        h('span', { class: 'sum num' }, won(r.net)))))),
-      h('section', {}, h('div', { class: 'panel' },
-        h('div', { class: 'head' }, h('h2', {}, '선택 합계'), h('strong', { class: 'num' }, `${won(total)} (${chosen.length}건)`)),
-        field('용도', h('input', { value: purpose(), onchange: (e) => { ui.purpose = e.target.value.trim(); } })),
-        field('적요', h('input', { value: title(), onchange: (e) => { ui.title = e.target.value.trim() || null; } })),
-        h('div', { class: 'row' },
-          btn('적요 복사', () => copy(title(), '적요를'), '', { disabled: !chosen.length }),
-          btn('요약 복사', () => copy(summary(), '요약을'), '', { disabled: !chosen.length }),
-          btn('엑셀용 표 복사', () => copy(tsv(), '표를'), '', { disabled: !chosen.length })),
-        btn('비즈플레이에서 상신했어요', submit, 'primary', { disabled: !chosen.length })))],
-    data.reports.length > 0 && h('section', {}, h('div', { class: 'head' }, h('h2', {}, '결의서 기록')),
-      h('ul', { class: 'list' }, [...data.reports].reverse().map((p) => {
-        const nowTotal = C.reportTotal(p, data.records);
-        return h('li', {}, h('button', { type: 'button', class: 'item', onclick: () => reportDialog(p) },
-          h('span', { class: 'grow' }, h('span', {}, p.title || '제목 없음'), h('span', { class: 'muted small' }, `${dayLabel(p.submittedAt)} 상신, ${p.recordIds.length}건`),
-            p.status !== 'rejected' && nowTotal !== p.total && h('span', { class: 'bad small' }, `상신 후 결제 취소로 현재 금액은 ${won(nowTotal)}이에요`)),
-          h('span', { class: 'sum' }, h('span', { class: 'num' }, won(p.total)), h('span', { class: `small ${p.status === 'rejected' ? 'bad' : 'muted'}` }, ` ${STATUS[p.status]}`))));
-      }))),
-  ];
-}
-
-function reportDialog(p) {
-  const byId = new Map(data.records.map((r) => [r.id, r]));
-  const others = C.lockedRecords(data.reports.filter((x) => x.id !== p.id));
-  const conflict = p.recordIds.some((id) => others.has(id));
-  openDialog(p.title || '결의서', (close) => h('div', { class: 'stack' },
-    h('pre', {}, [`용도: ${p.purpose}`, `합계: ${won(p.total)}`, '', ...p.recordIds.map((id) => byId.get(id)).map((r) => (r ? `${dayLabel(r.date)} ${r.merchant} ${won(r.amount)}` : '(삭제된 내역)'))].join('\n')),
-    h('div', { class: 'field' }, '결재 상태',
-      conflict ? h('span', {}, '반려된 영수증을 다른 결의서로 다시 올려서 상태를 바꿀 수 없어요.')
-        : seg('결재 상태', 'status', Object.entries(STATUS), p.status, (v) => { p.status = v; ui.selected = null; commit(`${STATUS[v]}(으)로 바꿨어요`); }),
-      h('span', {}, '반려로 바꾸면 영수증이 다시 미결의 목록에 나와요.')),
-    btn('기록 삭제', () => { close(); confirmDialog('결의서 기록 삭제', ['이 앱의 기록만 삭제돼요. 비즈플레이에 올린 결재는 그대로 남아요. 묶인 영수증은 다시 미결의로 돌아갑니다.'], '삭제', () => { data.reports = data.reports.filter((x) => x.id !== p.id); ui.selected = null; commit('삭제했어요'); }, 'danger'); }, 'danger')));
 }
 
 /* ── 설정 ───────────────────────────────── */
@@ -554,7 +477,7 @@ function settingsView() {
     h('div', { class: 'panel' }, h('h2', {}, '중식대 기준'),
       seg('한도 방식', 'mode', [['daily', '1일 금액 × 근무일'], ['monthly', '월 고정 금액']], s.limitMode, (v) => set('limitMode', v, true)),
       s.limitMode === 'daily' ? field('1일 중식대 (원)', money('dailyAmount')) : field('월 중식대 (원)', money('monthlyAmount')),
-      field('정산 시작일', h('select', { onchange: (e) => { s.startDay = Number(e.target.value); ui.ym = currentPeriod(); ui.selected = null; commit('저장했어요'); } },
+      field('정산 시작일', h('select', { onchange: (e) => { s.startDay = Number(e.target.value); ui.ym = currentPeriod(); commit('저장했어요'); } },
         Array.from({ length: 28 }, (_, i) => h('option', { value: i + 1, selected: s.startDay === i + 1 }, i ? `매월 ${i + 1}일 ~ 다음 달 ${i}일` : '매월 1일 ~ 말일')))),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: s.halfDayCounts, onchange: (e) => set('halfDayCounts', e.target.checked) }), '반차인 날도 중식대 지급일로 계산'),
       h('p', { class: 'muted small' }, '휴가와 반차는 현황 달력에서 날짜를 눌러 지정하세요.')),
@@ -566,15 +489,11 @@ function settingsView() {
         h('div', { class: 'row' }, btn('카드 고르기', cardDialog), btn('끄기', () => { s.autoSms = false; native.setEnabled(false); commit('자동 확인을 껐어요'); }))]
         : btn('켜기', enableSms),
       btn('승인 문자 직접 붙여넣기', pasteSms))),
-    h('section', {}, h('div', { class: 'panel' }, h('h2', {}, '결재 기본값'),
-      field('용도', h('input', { value: s.purpose, onchange: (e) => set('purpose', e.target.value.trim()) })),
-      field('적요 형식', h('input', { value: s.template, onchange: (e) => set('template', e.target.value.trim()) })),
-      h('p', { class: 'muted small' }, '{기간}, {월}, {일수}, {건수}, {합계}는 선택한 영수증 값으로 바뀌어요.'))),
     h('section', {}, h('div', { class: 'panel' }, h('h2', {}, '데이터'),
       h('p', { class: 'small' }, '모든 내역은 이 브라우저에만 저장되고 외부로 전송되지 않아요. 브라우저 데이터를 지우면 함께 사라지니 가끔 백업해 주세요.'),
       h('div', { class: 'row' }, btn('백업 저장', () => download(`lunch-backup-${today()}.json`, JSON.stringify(data, null, 2))),
         btn('백업 불러오기', () => pickBackup()),
-        btn('전체 삭제', () => confirmDialog('전체 삭제', ['사용 내역, 결의서 기록, 설정을 모두 지울까요? 백업이 없으면 되돌릴 수 없어요.'], '모두 삭제', () => { data = store.emptyData(); ui.selected = null; commit('모두 삭제했어요'); }, 'danger'), 'danger')))),
+        btn('전체 삭제', () => confirmDialog('전체 삭제', ['사용 내역과 설정을 모두 지울까요? 백업이 없으면 되돌릴 수 없어요.'], '모두 삭제', () => { data = store.emptyData(); commit('모두 삭제했어요'); }, 'danger'), 'danger')))),
     h('p', { class: 'muted small' }, h('br'), '개인이 만든 비공식 도구이며 비즈플레이와 관련이 없습니다.'),
   ];
 }
@@ -582,22 +501,19 @@ function pickBackup() {
   h('input', { type: 'file', accept: '.json,application/json', onchange: async (e) => {
     let next;
     try { next = store.sanitize(JSON.parse(await e.target.files[0].text())); } catch (err) { toast(err instanceof SyntaxError ? '백업 파일을 읽지 못했어요.' : err.message); return; }
-    confirmDialog('백업 불러오기', [`내역 ${next.records.length}건, 결의서 ${next.reports.length}건이 들어 있어요. 지금 이 브라우저에 있는 데이터는 백업 내용으로 바뀝니다.`], '불러오기', () => { data = next; ui.selected = null; commit('불러왔어요'); });
+    confirmDialog('백업 불러오기', [`내역 ${next.records.length}건이 들어 있어요. 지금 이 브라우저에 있는 데이터는 백업 내용으로 바뀝니다.`], '불러오기', () => { data = next; commit('불러왔어요'); });
   } }).click();
 }
 
 /* ── 그리기 ─────────────────────────────── */
-const VIEWS = { home: ['현황', homeView], records: ['내역', recordsView], reports: ['결재', reportsView], settings: ['설정', settingsView] };
+const VIEWS = { home: ['현황', homeView], records: ['내역', recordsView], settings: ['설정', settingsView] };
 function render(toTop = false) {
-  const key = document.activeElement?.dataset?.key;
   $('#app').replaceChildren(...VIEWS[ui.tab][1]().flat(Infinity).filter(Boolean));
-  const open = C.openRecords(data).length;
   $('#tabs').replaceChildren(...Object.entries(VIEWS).map(([k, [label]]) => h('button', {
     type: 'button', 'aria-current': ui.tab === k ? 'page' : null,
-    onclick: () => { ui.tab = k; ui.selected = null; render(true); },
-  }, label, k === 'reports' && open > 0 && h('span', { class: 'badge num', 'aria-label': `미결의 ${open}건` }, String(open)))));
+    onclick: () => { ui.tab = k; render(true); },
+  }, label)));
   if (toTop) { scrollTo(0, 0); $('#app').focus({ preventScroll: true }); }
-  else if (key) document.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
 }
 
 function start() {
@@ -614,6 +530,6 @@ function start() {
 start();
 addEventListener('hashchange', () => { if (data) takeHash(); });
 // 다른 탭에서 바꾼 내용을 덮어쓰지 않도록 다시 읽는다.
-addEventListener('storage', (e) => { if (e.key === null || e.key.startsWith('emro-lunch-helper')) { document.querySelectorAll('dialog').forEach((d) => d.close()); ui.selected = null; start(); } });
+addEventListener('storage', (e) => { if (e.key === null || e.key.startsWith('emro-lunch-helper')) { document.querySelectorAll('dialog').forEach((d) => d.close()); start(); } });
 if (native) addEventListener('lunch-native', (e) => { if (data) SIGNALS[e.detail]?.(); });
 else if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
