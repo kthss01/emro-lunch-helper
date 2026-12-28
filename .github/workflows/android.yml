@@ -26,12 +26,12 @@ jobs:
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME" # 만드는 곳과 찾는 곳을 맞춘다
           bin="$ANDROID_HOME/cmdline-tools/latest/bin"; image='system-images;android-34;google_apis;x86_64'
           "$bin/sdkmanager" --install emulator platform-tools "$image" > /dev/null
           echo no | "$bin/avdmanager" create avd -n phone -k "$image" -d pixel_6 > /dev/null
           nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          "$ANDROID_HOME/platform-tools/adb" wait-for-device
-          timeout 300 bash -c 'until [ "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
+          timeout 240 bash -c 'until [ "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do pgrep -f qemu-system > /dev/null || [ $SECONDS -lt 20 ] || exit 1; sleep 2; done' || { tail -40 "$RUNNER_TEMP/emulator.log"; exit 1; }
       - name: 문자를 보내 시험
         run: PATH="$ANDROID_HOME/platform-tools:$PATH" node android/test.mjs android/build/lunch.apk android/build/shots
       - if: always()

@@ -42,9 +42,13 @@ test('방송으로 받은 문자와 문자함의 같은 문자는 한 번만, �
   const r = readInbox([m], d);
   assert.deepEqual([r.fresh.length, r.keys.length], [0, 1]);
 });
+test('여러 해의 문자: 연도는 받은 날짜로 정한다', () => {
+  const d = make(), old = (y) => ({ ...corp(20), at: new Date(y, 11, 20, 12, 11).getTime(), body: corp(20, `가상식당${y}`).body });
+  assert.deepEqual(readInbox([old(2026), old(2024), old(2025)], d).fresh.map((r) => r.date), ['2024-12-20', '2025-12-20', '2026-12-20']);
+});
 test('저장값: 원문이 없고 이상한 설정은 버린다', () => {
   const d = make(); apply(d, readInbox([corp(14)], d));
   assert.doesNotMatch(JSON.stringify(d.records) + JSON.stringify(d.smsSeen), /홍|1234|Web/);
-  const s = sanitize({ version: 1, records: [], reports: [], smsSeen: ['a', 1], settings: { smsCards: { x: 'y', z: true }, smsSince: 'x' } });
-  assert.deepEqual([s.smsSeen, s.settings.smsCards, s.settings.smsSince], [['a'], { z: true }, '']);
+  const s = sanitize({ version: 1, records: [], reports: [], smsSeen: ['a', 1], settings: { smsCards: { x: 'y', z: true } } });
+  assert.deepEqual([s.smsSeen, s.settings.smsCards], [['a'], { z: true }]);
 });

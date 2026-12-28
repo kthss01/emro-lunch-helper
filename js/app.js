@@ -45,7 +45,7 @@ function download(name, text, type = 'application/json') {
 
 /* ── 상태 ───────────────────────────────── */
 let data;
-const ui = { tab: 'home', ym: null };
+const ui = { tab: 'home', ym: null, all: false };
 
 function commit(msg) {
   try { store.save(data); } catch { toast('저장하지 못했어요. 브라우저 저장 공간을 확인해 주세요.'); return; }
@@ -172,25 +172,23 @@ async function pasteSms() {
 }
 
 /* ── 문자 자동 확인 (안드로이드 앱) ─────────── */
-const startOf = (ymd) => new Date(`${ymd}T00:00:00`).getTime();
-const readSince = (ymd) => JSON.parse(native.readMessages(startOf(ymd)));
+const readSince = (ms) => JSON.parse(native.readMessages(ms));
 let unknownCards = [];
 let checkedAt = '';
 
-/** 문자함과 방금 온 문자를 읽어 회사 카드 결제를 넣는다. */
-function syncSms() {
+/** 문자함과 방금 온 문자를 읽어 회사 카드 결제를 넣는다. 카드를 고른 직후에는 지난 문자 전체를, 그 뒤로는 지난 기간부터 읽는다. */
+function syncSms(everything = false) {
   if (!native) return;
   native.setEnabled(data.settings.autoSms);
   const incoming = JSON.parse(native.takeIncoming());
   if (!data.settings.autoSms || !native.hasSms()) return;
-  const old = C.periodDays(C.shiftMonth(currentPeriod(), -1), data.settings)[0];
-  const since = data.settings.smsSince > old ? data.settings.smsSince : old;
+  const since = everything ? 0 : new Date(`${C.periodDays(C.shiftMonth(currentPeriod(), -1), data.settings)[0]}T00:00:00`).getTime();
   const { fresh, keys, unknown } = readInbox([...incoming, ...readSince(since)], data);
   unknownCards = unknown;
   checkedAt = new Date().toTimeString().slice(0, 5);
   if (keys.length) {
     data.records.push(...fresh.map((r) => ({ id: uid(), ...r })));
-    data.smsSeen = [...data.smsSeen, ...keys].slice(-1000);
+    data.smsSeen = [...data.smsSeen, ...keys].slice(-store.SEEN_MAX);
   }
   // 열려 있는 입력 창 뒤의 화면만 다시 그린다.
   commit(fresh.length ? `문자에서 ${fresh.length}건 넣었어요` : '');
@@ -202,34 +200,36 @@ function syncSms() {
   } else if (unknown.length) native.post('새 카드의 결제 문자가 왔어요', '눌러서 회사 카드인지 골라 주세요');
 }
 function cardDialog() {
-  const since = data.settings.smsSince || C.periodDays(currentPeriod(), data.settings)[0];
-  const cards = cardsIn(readSince(since), data.settings);
+  const cards = cardsIn(readSince(0), data.settings);
   for (const c of [...Object.keys(data.settings.smsCards), ...unknownCards]) if (!cards.has(c)) cards.set(c, 0);
   const picked = { ...data.settings.smsCards };
   for (const c of cards.keys()) picked[c] ??= c.includes('법인');
+  const rows = [...cards].sort((a, b) => picked[b[0]] - picked[a[0]] || b[1] - a[1]);
   openDialog('회사 카드 고르기', (close) => h('div', { class: 'stack' },
-    h('p', {}, cards.size ? '중식대로 쓰는 회사 카드만 골라 주세요. 고르지 않은 카드의 문자는 넣지 않아요.' : `${dayLabel(since)}부터 온 카드 결제 문자를 찾지 못했어요. 켜 두면 다음 결제 문자가 왔을 때 물어볼게요.`),
-    cards.size > 0 && h('ul', { class: 'list' }, [...cards].map(([c, n]) => h('li', {}, h('label', { class: 'item' },
+    h('p', {}, cards.size ? '중식대로 쓰는 회사 카드만 골라 주세요. 받아 둔 문자 전체에서 그 카드의 결제를 이력으로 넣어요. 예전에 쓰던 회사 카드도 함께 고르세요.' : `받아 둔 카드 결제 문자를 찾지 못했어요. 켜 두면 다음 결제 문자가 왔을 때 물어볼게요.`),
+    cards.size > 0 && h('div', { class: 'scroll' }, h('ul', { class: 'list' }, rows.map(([c, n]) => h('li', {}, h('label', { class: 'item' },
       h('input', { type: 'checkbox', checked: picked[c], onchange: (e) => { picked[c] = e.target.checked; } }),
-      h('span', { class: 'grow' }, h('span', {}, c), n > 0 && h('span', { class: 'muted small' }, `결제 문자 ${n}건`)))))),
+      h('span', { class: 'grow' }, h('span', {}, c), n > 0 && h('span', { class: 'muted small' }, `결제 문자 ${n}건`))))))),
     h('p', { class: 'muted small' }, '카드 이름과 문자에 적힌 끝자리는 이 휴대폰에만 저장돼요.'),
     h('div', { class: 'row end' }, btn(data.settings.autoSms ? '저장' : '자동 확인 켜기', () => {
-      Object.assign(data.settings, { autoSms: true, smsSince: since, smsCards: picked });
+      Object.assign(data.settings, { autoSms: true, smsCards: picked });
       close();
       Object.assign(ui, { tab: 'home', ym: currentPeriod() });
-      syncSms();
+      syncSms(true);
     }, 'primary'))));
 }
 function enableSms() {
   if (C.monthLimit(currentPeriod(), data.settings) === null) { ui.tab = 'settings'; render(true); toast('중식대 금액과 정산 시작일을 먼저 넣어 주세요.'); return; }
-  if (native.hasSms()) cardDialog(); else native.requestSms();
+  if (native.hasSms()) openCards(); else native.requestSms();
 }
+/** 문자가 많으면 읽는 동안 화면이 멈추므로 안내를 먼저 그린다. */
+function openCards() { toast('문자함을 읽고 있어요'); setTimeout(cardDialog, 60); }
 function smsStatus() {
   if (!native) return btn('승인 문자 붙여넣기', pasteSms, 'sms');
   const box = (cls, text, label, go) => h('div', { class: `notice ${cls}` }, h('span', {}, text), btn(label, go, 'text'));
   if (!data.settings.autoSms) return box('', '카드 결제 문자를 읽어 자동으로 넣을 수 있어요.', '켜기', enableSms);
   if (!native.hasSms()) return box('warn', '문자 권한이 꺼져 있어 자동으로 넣지 못하고 있어요.', '허용', () => native.requestSms());
-  if (unknownCards.length) return box('warn', `새 카드의 결제 문자가 있어요: ${unknownCards.join(', ')}`, '고르기', cardDialog);
+  if (unknownCards.length) return box('warn', `새 카드의 결제 문자가 있어요: ${unknownCards.join(', ')}`, '고르기', openCards);
   return box('', `결제 문자를 자동으로 넣고 있어요. 마지막 확인 ${checkedAt}`, '지금 확인', () => { syncSms(); toast('문자함을 확인했어요'); });
 }
 const deniedDialog = () => confirmDialog('문자 권한이 필요해요', [
@@ -239,8 +239,8 @@ const deniedDialog = () => confirmDialog('문자 권한이 필요해요', [
 ], '앱 정보 열기', () => native.openSettings());
 /** 앱이 부르는 신호: 문자 도착·화면 복귀(sync), 권한 결과(permission), 공유(shared), 뒤로 가기(back). */
 const SIGNALS = {
-  sync: syncSms,
-  permission: () => { render(); if (!native.hasSms()) deniedDialog(); else if (data.settings.autoSms) syncSms(); else cardDialog(); },
+  sync: () => syncSms(),
+  permission: () => { render(); if (!native.hasSms()) deniedDialog(); else if (data.settings.autoSms) syncSms(); else openCards(); },
   shared: () => { const t = native.takeShared(); if (!t) return; if (t.includes(MARK)) receiveLink(t); else if (!openSms(t)) smsDialog(t); },
   back: () => { const d = [...document.querySelectorAll('dialog')].at(-1); if (d) d.close(); else if (ui.tab !== 'home') { ui.tab = 'home'; render(true); } else native.leave(); },
 };
@@ -360,12 +360,39 @@ function trend() {
       h('td', { class: m.over ? 'bad' : '' }, m.remaining === null || !m.count ? '–' : num(m.remaining))))));
 }
 
-function recordsView() {
+const newest = (a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`);
+const historySwitch = () => seg('보기', 'all', [['', '기간별'], ['1', '전체 이력']], ui.all ? '1' : '', (v) => { ui.all = v === '1'; render(); });
+/** 모든 정산 기간을 최근 것부터 접어서 보여 준다. */
+function historyView() {
   const { net, dangling } = C.resolveNet(data.records);
-  const items = data.records.filter((r) => C.periodOf(r.date, data.settings) === ui.ym).sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`));
+  const periods = new Map();
+  for (const r of [...data.records].sort(newest)) {
+    const ym = C.periodOf(r.date, data.settings);
+    if (!periods.has(ym)) periods.set(ym, []);
+    periods.get(ym).push(r);
+  }
+  return [
+    h('div', { class: 'head' }, h('h1', {}, `전체 이력 ${num(data.records.length)}건`), btn('추가', () => recordDialog(null), 'primary')),
+    historySwitch(),
+    [...periods].map(([ym, items], i) => {
+      const s = C.monthSummary(ym, data, today());
+      return h('details', { class: 'period', open: i === 0 },
+        h('summary', {}, h('span', { class: 'grow' }, h('strong', {}, `${ym.slice(0, 4)}년 ${rangeLabel(ym)}`), h('span', { class: 'muted small' }, `중식대 ${s.count}건, ${s.usedDays}일`)),
+          h('span', { class: 'sum num' }, won(s.used), s.remaining !== null && h('span', { class: `small ${s.over ? 'bad' : 'muted'}` }, s.over ? `${won(-s.remaining)} 초과` : `${won(s.remaining)} 남음`))),
+        h('ul', { class: 'list' }, items.map((r) => recordItem(r, net, dangling))));
+    }),
+    !periods.size && h('div', { class: 'empty' }, '아직 사용 내역이 없어요.'),
+  ];
+}
+
+function recordsView() {
+  if (ui.all) return historyView();
+  const { net, dangling } = C.resolveNet(data.records);
+  const items = data.records.filter((r) => C.periodOf(r.date, data.settings) === ui.ym).sort(newest);
   return [
     h('div', { class: 'head' }, monthNav(), btn('추가', () => recordDialog(null, defaultDate()), 'primary')),
-    items.length > 0 && h('div', { class: 'head' }, h('h2', {}, `사용 내역 ${items.length}건`), btn('가져오기', importDialog, 'text')),
+    historySwitch(),
+    items.length > 0 && h('div', { class: 'head list-head' }, h('h2', {}, `사용 내역 ${items.length}건`), btn('가져오기', importDialog, 'text')),
     items.length ? h('ul', { class: 'list' }, items.map((r) => recordItem(r, net, dangling)))
       : h('div', { class: 'empty' }, '이 기간의 사용 내역이 없어요.', h('div', { class: 'row' }, btn('표 붙여넣어 가져오기', importDialog))),
     h('section', {}, h('div', { class: 'head' }, h('h2', {}, '최근 6개월'), data.settings.startDay > 1 && h('span', { class: 'muted small' }, `${data.settings.startDay}일 시작 기준`)), trend()),
@@ -486,7 +513,7 @@ function settingsView() {
       h('p', { class: 'muted small' }, '시간 정보가 없는 내역은 중식대로 분류해요.'))),
     native && h('section', {}, h('div', { class: 'panel' }, h('h2', {}, '문자 자동 확인'),
       s.autoSms ? [h('p', { class: 'small' }, `회사 카드: ${Object.keys(s.smsCards).filter((c) => s.smsCards[c]).join(', ') || '없음'}`),
-        h('div', { class: 'row' }, btn('카드 고르기', cardDialog), btn('끄기', () => { s.autoSms = false; native.setEnabled(false); commit('자동 확인을 껐어요'); }))]
+        h('div', { class: 'row' }, btn('카드 고르기', openCards), btn('끄기', () => { s.autoSms = false; native.setEnabled(false); commit('자동 확인을 껐어요'); }))]
         : btn('켜기', enableSms),
       btn('승인 문자 직접 붙여넣기', pasteSms))),
     h('section', {}, h('div', { class: 'panel' }, h('h2', {}, '데이터'),

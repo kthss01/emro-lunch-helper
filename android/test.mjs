@@ -44,7 +44,12 @@ adb('install', '-r', apk);
 sms('15447000', corp('가상식당', '8,500', '12:10'));
 sms('15888900', `삼성5678승인 홍*동 30,000원 일시불 ${md} 12:20 가상마트`);
 sms('01000000000', '점심 같이 먹을래? 9,000원이래');
-await until('가상 휴대폰 문자함에 도착', () => /가상식당/.test(inbox()) && /가상마트/.test(inbox()));
+// 예전에 받은 문자. 문자함에 직접 넣으려면 시험용 휴대폰의 쓰기 권한이 필요하다.
+const ago = Date.now() - 70 * 86400000, agoDay = new Date(ago).toISOString().slice(0, 10);
+adb('root'); await sleep(3000); adb('wait-for-device');
+sh('appops set com.android.shell WRITE_SMS allow; appops set --uid 0 WRITE_SMS allow || true');
+sh(`content insert --uri content://sms/inbox --bind address:s:15447000 --bind date:l:${ago} --bind body:s:'${corp('가상찌개', '9,500', '12:20').replace(md, agoDay.slice(5).replace('-', '/'))}'`);
+await until('가상 휴대폰 문자함에 도착', () => ['가상식당', '가상마트', '가상찌개'].every((m) => inbox().includes(m)));
 
 sh(`am start -W -n ${PKG}/.MainActivity`);
 await until('앱 화면 열림', () => connect());
@@ -61,7 +66,7 @@ await sleep(1000);
 await until('권한이 있으면 카드 고르기', async () => { if (!/회사 카드 고르기/.test(await text('dialog'))) await click('켜기'); const t = await text('dialog'); return /신한법인카드 1234/.test(t) && /삼성카드 5678/.test(t); });
 shot('2-cards');
 await click('자동 확인 켜기');
-await until('받아 둔 문자에서 회사 카드만 1건', async () => { const r = await records(); return r.length === 1 && r[0].merchant === '가상식당' && r[0].amount === 8500; });
+await until('받아 둔 문자에서 회사 카드만, 70일 전 것까지', async () => { const r = await records(); return r.length === 2 && r.some((x) => x.merchant === '가상식당' && x.amount === 8500) && r.some((x) => x.merchant === '가상찌개' && x.date === agoDay); });
 await sleep(3000); shot('3-home');
 
 sms('15447000', corp('가상국수', '9,000', '12:15'));
@@ -79,12 +84,13 @@ sh('cmd statusbar expand-notifications'); await sleep(1500); shot('4-notificatio
 
 sh(`am start -W -n ${PKG}/.MainActivity`);
 await until('다시 열기', () => connect());
-await until('모두 한 번씩만 3건', async () => (await records()).map((r) => r.merchant).sort().join() === '가상국수,가상분식,가상식당');
+await until('모두 한 번씩만 4건', async () => (await records()).map((r) => r.merchant).sort().join() === '가상국수,가상분식,가상식당,가상찌개');
+await click('내역'); await js(`(()=>{document.querySelector('input[name=all][value="1"]').click();return 1})()`); await sleep(500); shot('5-history'); await click('현황');
 sh(`am start -W -a android.intent.action.SEND -t text/plain -n ${PKG}/.MainActivity --es android.intent.extra.TEXT '${corp('가상카페', '4,500', '12:50').replace(/[()*]/g, (c) => c)}'`);
 await until('공유로 받은 문자', async () => /문자 내용 확인/.test(await text('dialog')));
 sh('input keyevent BACK');
 await until('뒤로 가기로 창 닫기', async () => !(await text('dialog')));
-await sleep(500); shot('5-end');
+await sleep(500); shot('6-end');
 const raw = await js(`localStorage.getItem('emro-lunch-helper:v1')`);
 if (/홍|Web발신/.test(raw)) throw new Error('원문이 저장됐다');
 console.log('ALL PASSED'); process.exit(0);
