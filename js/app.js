@@ -304,9 +304,9 @@ async function receiveLink(text) {
   const setup = !data.settings.dailyAmount && data.settings.limitMode === 'daily' && got.dailyAmount > 0;
   const lunch = fresh.filter((r) => r.category === 'lunch').length;
   confirmDialog('비즈플레이 내역 받기', [
-    `${got.records.length}건 중 새 내역 ${fresh.length}건${fresh.length ? ` (중식대 ${lunch}건)` : ''}을 저장할까요?`,
+    fresh.length ? `${got.records.length}건 중 새 내역 ${fresh.length}건(중식대 ${lunch}건)을 저장할까요?` : `${got.records.length}건 모두 이미 있는 내역이에요. 가져온 날짜만 갱신할까요?`,
     setup && `중식대 기준도 1일 ${won(got.dailyAmount)}, 매월 ${got.startDay}일 시작으로 맞춥니다.`,
-  ].filter(Boolean), '저장', () => {
+  ].filter(Boolean), fresh.length ? '저장' : '갱신', () => {
     if (setup) Object.assign(data.settings, { dailyAmount: got.dailyAmount, startDay: got.startDay });
     for (const r of fresh) data.records.push({ id: uid(), ...r });
     if (got.date > data.syncedAt) data.syncedAt = got.date;
