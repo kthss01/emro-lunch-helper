@@ -1,7 +1,8 @@
 // 온라인이면 항상 최신 파일, 오프라인이면 마지막으로 받은 파일을 쓴다.
 const PREFIX = 'emro-lunch-helper-';
-const CACHE = `${PREFIX}v2`;
-const FILES = ['./', 'css/app.css', 'js/app.js', 'js/calc.js', 'js/dom.js', 'js/holidays.js', 'js/importer.js', 'js/store.js', 'js/transfer.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png'];
+const CACHE = `${PREFIX}v3`;
+const INBOX = 'emro-lunch-inbox'; // 공유받은 문자를 앱이 꺼내 갈 때까지만 둔다
+const FILES = ['./', 'css/app.css', 'js/app.js', 'js/calc.js', 'js/dom.js', 'js/holidays.js', 'js/importer.js', 'js/sms.js', 'js/store.js', 'js/transfer.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
   self.skipWaiting();
@@ -13,7 +14,17 @@ self.addEventListener('activate', (e) => {
     .then((keys) => Promise.all(keys.filter((k) => k.startsWith(PREFIX) && k !== CACHE).map((k) => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
+// 안드로이드 공유로 받은 글. 여기서 받아 처리하므로 서버로 전송되지 않는다.
+async function receiveShare(request) {
+  try {
+    const form = await request.formData();
+    const text = ['title', 'text'].map((k) => form.get(k)).filter((v) => typeof v === 'string' && v).join('\n').slice(0, 5000);
+    await (await caches.open(INBOX)).put('shared', new Response(text));
+  } catch { /* 받지 못했으면 앱만 연다 */ }
+  return Response.redirect(self.registration.scope, 303);
+}
 self.addEventListener('fetch', (e) => {
+  if (e.request.method === 'POST' && e.request.url === new URL('share', self.registration.scope).href) { e.respondWith(receiveShare(e.request)); return; }
   if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);

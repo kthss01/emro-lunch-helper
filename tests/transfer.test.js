@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { toLinks, fromLink } from '../js/transfer.js';
-import { newOnly, findReceiptTables, parseDate } from '../js/importer.js';
+import { newOnly, reconcile, findReceiptTables, parseDate } from '../js/importer.js';
 
 const rec = (date, amount, x = {}) => ({ date, time: '12:10', merchant: '가상식당 본점', amount, type: 'approve', category: 'lunch', approvalNo: '', memo: '', ...x });
 const S = { startDay: 14, dailyAmount: 8000 };
@@ -46,4 +46,14 @@ test('연도 없는 날짜는 가장 가까운 과거', () => {
   assert.equal(parseDate('01.04 12:10', now), '2027-01-04');
   assert.equal(parseDate('12/14', now), '2026-12-14');
   assert.equal(parseDate('합계', now), null);
+});
+test('문자로 넣은 결제는 비즈플레이에서 이름이 달라도 한 번만', () => {
+  const sms = rec('2026-12-14', 9000, { merchant: '가상식당' });
+  const biz = rec('2026-12-14', 9000, { merchant: '(주)가상식당 강남점', time: '12:12' });
+  assert.deepEqual(reconcile([biz], [sms]), { fresh: [], matched: [{ old: sms, rec: biz }] });
+  assert.equal(reconcile([{ ...biz, time: '' }], [sms]).fresh.length, 0);
+  for (const x of [{ time: '13:30' }, { amount: 9500 }, { date: '2026-12-15' }, { type: 'cancel' }]) assert.equal(reconcile([{ ...biz, ...x }], [sms]).fresh.length, 1);
+  // 같은 날 같은 금액이 두 건이면 하나만 짝짓고, 똑같은 내역이 먼저 짝을 찾는다.
+  const other = rec('2026-12-14', 9000, { merchant: '다른식당', time: '' });
+  assert.deepEqual(reconcile([other, sms], [sms]).fresh, [other]);
 });

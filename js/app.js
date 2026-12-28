@@ -2,6 +2,7 @@ import * as C from './calc.js';
 import { HOLIDAYS, hasHolidayData } from './holidays.js';
 import { h } from './dom.js';
 import * as I from './importer.js';
+import { parseSms } from './sms.js';
 import * as store from './store.js';
 import { MARK, fromLink } from './transfer.js';
 
@@ -74,9 +75,9 @@ function confirmDialog(title, body, action, run, cls = 'primary') {
 }
 
 /* ── 내역 입력 ──────────────────────────── */
-function recordDialog(rec, date = today()) {
+function recordDialog(rec, date = today(), draft = null) {
   const isNew = !rec;
-  const r = rec || { date, time: '', merchant: '', amount: '', type: 'approve', category: 'lunch', approvalNo: '', memo: '' };
+  const r = rec || { date, time: '', merchant: '', amount: '', type: 'approve', category: 'lunch', approvalNo: '', memo: '', ...draft?.rec };
   const locked = !isNew && C.lockedRecords(data.reports).get(r.id);
   if (locked) {
     openDialog('사용 내역', () => h('div', { class: 'stack' },
@@ -85,7 +86,7 @@ function recordDialog(rec, date = today()) {
     return;
   }
   const recent = [...new Set([...data.records].reverse().map((x) => x.merchant))].slice(0, 12);
-  openDialog(isNew ? '사용 내역 추가' : '사용 내역 수정', (close) => {
+  openDialog(draft ? '문자 내용 확인' : isNew ? '사용 내역 추가' : '사용 내역 수정', (close) => {
     const form = h('form', { onsubmit: (e) => {
       e.preventDefault();
       const f = new FormData(form);
@@ -94,8 +95,9 @@ function recordDialog(rec, date = today()) {
       const next = { ...r, id: r.id || uid(), date: f.get('date'), time: f.get('time'), merchant: f.get('merchant').trim(), amount, type: f.get('type'), category: f.get('category'), memo: f.get('memo').trim() };
       if (isNew) data.records.push(next); else data.records[data.records.findIndex((x) => x.id === r.id)] = next;
       close();
-      commit(isNew ? '추가했어요' : '수정했어요');
+      if (draft) savedFromSms([next]); else commit(isNew ? '추가했어요' : '수정했어요');
     } },
+    draft?.notes.map((t) => h('p', { class: 'notice warn' }, t)),
     seg('구분', 'type', [['approve', '결제'], ['cancel', '결제 취소']], r.type),
     field('금액', h('input', { name: 'amount', inputmode: 'numeric', required: true, autocomplete: 'off', value: r.amount ? num(r.amount) : '', oninput: (e) => e.target.setCustomValidity('') })),
     field('가맹점', h('input', { name: 'merchant', required: true, maxlength: 60, list: 'merchants', autocomplete: 'off', value: r.merchant })),
@@ -110,6 +112,73 @@ function recordDialog(rec, date = today()) {
       h('button', { class: 'btn primary grow' }, isNew ? '추가' : '저장')));
     return form;
   });
+}
+
+/* ── 카드 승인 문자 ─────────────────────── */
+function savedFromSms(list) {
+  Object.assign(ui, { tab: 'home', ym: C.periodOf(list.map((r) => r.date).sort().at(-1), data.settings), selected: null });
+  const s = C.monthSummary(ui.ym, data, today());
+  commit(s.remaining === null ? `${list.length}건 추가했어요` : `${list.length}건 추가했어요. ${s.over ? '한도 초과' : '남은 중식대'} ${won(Math.abs(s.remaining))}`);
+}
+/** 문자를 읽어 확인 화면을 연다. 결제 문자가 아니면 false. */
+function openSms(text) {
+  const items = parseSms(text, data.settings);
+  if (!items.length) return false;
+  const known = (r) => data.records.some((e) => I.similar(e, r));
+  if (items.length === 1) {
+    const [{ rec, guessedDate }] = items;
+    recordDialog(null, rec.date, { rec, notes: [
+      known(rec) && '날짜와 금액이 같은 내역이 이미 있어요. 같은 결제면 추가하지 말고 닫아 주세요.',
+      guessedDate && '문자에 날짜가 없어 오늘로 넣었어요.',
+      !rec.merchant && '가맹점을 읽지 못했어요. 직접 입력해 주세요.',
+    ].filter(Boolean) });
+    return true;
+  }
+  const { fresh } = I.reconcile(items.map((i) => i.rec), data.records);
+  const chosen = new Set(fresh);
+  openDialog('문자 내용 확인', (close) => {
+    const save = btn('', () => {
+      const added = [...chosen].map((r) => ({ id: uid(), ...r, merchant: r.merchant || '(가맹점 없음)' }));
+      data.records.push(...added);
+      close();
+      savedFromSms(added);
+    }, 'primary');
+    const count = () => { save.textContent = `${chosen.size}건 추가`; save.disabled = !chosen.size; };
+    count();
+    return h('div', { class: 'stack' },
+      h('ul', { class: 'list' }, items.map(({ rec: r, guessedDate }) => h('li', {}, h('label', { class: 'item' },
+        h('input', { type: 'checkbox', checked: chosen.has(r), onchange: (e) => { if (e.target.checked) chosen.add(r); else chosen.delete(r); count(); } }),
+        h('span', { class: 'grow' }, h('span', {}, r.merchant || '(가맹점 없음)'), h('span', { class: 'muted small' }, [dayLabel(r.date), r.time, guessedDate && '날짜 없음, 오늘로 넣음', r.type === 'cancel' && '결제 취소', r.category === 'other' && '중식대 아님', !fresh.includes(r) && '이미 있음'].filter(Boolean).join(', '))),
+        h('span', { class: 'sum num' }, `${r.type === 'cancel' ? '−' : ''}${won(r.amount)}`))))),
+      h('div', { class: 'row end' }, save));
+  });
+  return true;
+}
+function smsDialog(text = '') {
+  openDialog('승인 문자 넣기', (close) => {
+    const area = h('textarea', { rows: 6, value: text, placeholder: '카드 승인 문자를 붙여넣으세요' });
+    const next = () => { if (openSms(area.value)) close(); else toast('결제 금액을 찾지 못했어요. 문자 전체를 붙여넣어 주세요.'); };
+    return h('div', { class: 'stack' },
+      text && h('p', { class: 'notice warn' }, '결제 문자로 읽지 못했어요. 내용을 고치거나 직접 입력해 주세요.'),
+      field('승인·취소 문자', area),
+      h('p', { class: 'muted small' }, '금액, 날짜, 시간, 가맹점만 저장하고 문자 원문과 카드번호는 저장하지 않아요.'),
+      h('div', { class: 'row end' }, btn('직접 입력', () => { close(); recordDialog(null); }), btn('다음', next, 'primary')));
+  });
+}
+async function pasteSms() {
+  let text = '';
+  try { text = await navigator.clipboard.readText(); } catch { /* 허용하지 않으면 직접 붙여넣는다 */ }
+  if (!text || !openSms(text)) smsDialog();
+}
+/** 안드로이드 공유로 받은 문자. 꺼내면서 지운다. */
+async function takeShared() {
+  if (!('caches' in window)) return;
+  const inbox = await caches.open('emro-lunch-inbox');
+  const hit = await inbox.match('shared');
+  if (!hit) return;
+  await inbox.delete('shared');
+  const text = await hit.text();
+  if (text.includes(MARK)) receiveLink(text); else if (!openSms(text)) smsDialog(text);
 }
 
 function recordItem(r, net, dangling, showDate = true) {
@@ -188,7 +257,8 @@ function homeView() {
   return [
     h('div', { class: 'head' }, monthNav(), btn('추가', () => recordDialog(null, defaultDate()), 'primary')),
     ticket,
-    data.syncedAt && ui.ym === nowYm && h('p', { class: 'muted small synced' }, `${dayLabel(data.syncedAt)}에 가져온 비즈플레이 내역 기준`),
+    btn('승인 문자 붙여넣기', pasteSms, 'sms'),
+    data.syncedAt && ui.ym === nowYm && h('p', { class: 'muted small synced' }, `비즈플레이 내역은 ${dayLabel(data.syncedAt)}에 마지막으로 맞췄어요`),
     s.limit === null && notice('', '중식대 기준 금액을 넣으면 한도와 하루 사용 가능 금액을 계산해요.', '설정하기', goTab('settings')),
     !hasHolidayData(lastDay) && notice('warn', `${lastDay.slice(0, 4)}년 공휴일 정보가 없어 평일을 모두 근무일로 계산했어요. 달력에서 휴무로 바꿔 주세요.`),
     s.over && notice('bad', `한도를 ${won(-s.remaining)} 넘었어요.`),
@@ -300,14 +370,21 @@ function importDialog() {
 async function receiveLink(text) {
   let got;
   try { got = await fromLink(text); } catch (e) { toast(e.message); return; }
-  const fresh = I.newOnly(got.records, data.records);
+  const { fresh, matched } = I.reconcile(got.records, data.records);
   const setup = !data.settings.dailyAmount && data.settings.limitMode === 'daily' && got.dailyAmount > 0;
   const lunch = fresh.filter((r) => r.category === 'lunch').length;
   confirmDialog('비즈플레이 내역 받기', [
+    matched.length > 0 && `날짜와 금액이 같은 ${matched.length}건은 이미 넣은 결제로 보고 다시 더하지 않아요: ${matched.slice(0, 5).map(({ old, rec }) => `${md(rec.date)} ${old.merchant} → ${rec.merchant} ${won(rec.amount)}`).join(', ')}${matched.length > 5 ? ` 외 ${matched.length - 5}건` : ''}`,
     fresh.length ? `${got.records.length}건 중 새 내역 ${fresh.length}건(중식대 ${lunch}건)을 저장할까요?` : `${got.records.length}건 모두 이미 있는 내역이에요. 가져온 날짜만 갱신할까요?`,
     setup && `중식대 기준도 1일 ${won(got.dailyAmount)}, 매월 ${got.startDay}일 시작으로 맞춥니다.`,
   ].filter(Boolean), fresh.length ? '저장' : '갱신', () => {
     if (setup) Object.assign(data.settings, { dailyAmount: got.dailyAmount, startDay: got.startDay });
+    // 비즈플레이 이름으로 맞춘다. 취소와 짝지어진 이름은 바꾸면 연결이 끊기므로 둔다.
+    const cancelled = new Set(data.records.filter((r) => r.type === 'cancel').map((r) => r.merchant));
+    for (const { old, rec } of matched) {
+      if (!cancelled.has(old.merchant)) old.merchant = rec.merchant;
+      old.time ||= rec.time;
+    }
     for (const r of fresh) data.records.push({ id: uid(), ...r });
     if (got.date > data.syncedAt) data.syncedAt = got.date;
     Object.assign(ui, { tab: 'home', ym: currentPeriod(), selected: null });
@@ -447,6 +524,7 @@ function start() {
   ui.ym = currentPeriod();
   render();
   takeHash();
+  takeShared().catch(() => {});
 }
 start();
 addEventListener('hashchange', () => { if (data) takeHash(); });

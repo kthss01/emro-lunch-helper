@@ -93,6 +93,22 @@ const sameRecord = (a, b) => {
   return a.merchant === b.merchant && (!a.time || !b.time || a.time === b.time);
 };
 
+const minutes = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+/** 문자와 비즈플레이는 가맹점 이름이 다르게 나온다. 날짜와 금액이 같고 시간이 5분 안(또는 한쪽에 없음)이면 같은 결제로 본다. */
+export const similar = (a, b) => a.type === b.type && a.amount === b.amount && a.date === b.date
+  && !(a.approvalNo && b.approvalNo && a.approvalNo !== b.approvalNo)
+  && (!a.time || !b.time || Math.abs(minutes(a.time) - minutes(b.time)) <= 5);
+
+/** 받은 내역을 이미 있는 내역과 한 건씩 짝지어 새 내역(fresh)과 이름만 다른 짝(matched)으로 나눈다. */
+export function reconcile(records, existing) {
+  const rest = [...existing];
+  const take = (r, same) => { const i = rest.findIndex((e) => same(e, r)); return i < 0 ? null : rest.splice(i, 1)[0]; };
+  const left = records.filter((r) => !take(r, sameRecord)); // 똑같은 것부터 모두 짝지은 뒤 비슷한 것을 찾는다
+  const matched = [];
+  const fresh = left.filter((rec) => { const old = take(rec, similar); if (old) matched.push({ old, rec }); return !old; });
+  return { fresh, matched };
+}
+
 /** 이미 있는 내역을 뺀다. 같은 날 같은 곳에서 같은 금액을 두 번 쓴 경우를 위해 건수까지 맞춰 본다. */
 export function newOnly(records, existing) {
   const rest = [...existing];
@@ -141,7 +157,7 @@ export function toRecords(rows, mapping, settings, existing = []) {
       approvalNo: cell(r, 'approvalNo'),
       memo: '',
     };
-    const duplicate = existing.some((e) => sameRecord(e, rec)) || out.some((o) => sameRecord(o.rec, rec));
+    const duplicate = existing.some((e) => sameRecord(e, rec) || similar(e, rec)) || out.some((o) => sameRecord(o.rec, rec));
     out.push({ rec, duplicate });
   }
   return { items: out, skipped };
