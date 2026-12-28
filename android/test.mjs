@@ -56,7 +56,7 @@ sms('01000000000', '점심 같이 먹을래? 9,000원이래');
 const ago = Date.now() - 70 * 86400000, agoDay = new Date(ago).toISOString().slice(0, 10);
 adb('root'); await sleep(3000); adb('wait-for-device');
 sh('appops set com.android.shell WRITE_SMS allow; appops set --uid 0 WRITE_SMS allow || true');
-console.log(sh(`content insert --uri content://sms/inbox --bind address:s:15447000 --bind date:l:${ago} --bind body:s:'${corp('가상찌개', '9,500', '12:20').replace(md, agoDay.slice(5).replace('-', '/'))}' 2>&1`));
+console.log(sh(`content insert --uri content://sms/inbox --bind address:s:15447000 --bind date:l:${ago} --bind body:s:'${corp('가상찌개', '9,500', '12시 20분').replace(md, agoDay.slice(5).replace('-', '/'))}' 2>&1`));
 await until('가상 휴대폰 문자함에 도착', () => ['가상식당', '가상마트', '가상찌개'].every((m) => inbox().includes(m)));
 
 sh(`am start -W -n ${PKG}/.MainActivity`);
