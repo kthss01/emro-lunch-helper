@@ -1,0 +1,10 @@
+node_modules/
+.DS_Store
+.env*
+# 실제 사용 내역·백업은 절대 올리지 않는다
+*.csv
+*.xls
+*.xlsx
+lunch-backup-*.json
+private/
+.claude/
