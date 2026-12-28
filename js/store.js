@@ -1,5 +1,5 @@
 // 데이터는 이 브라우저의 localStorage 에만 저장한다. 서버 전송 없음.
-const KEY = 'emro-bizplay:v1';
+const KEY = 'emro-lunch-helper:v1';
 
 export const defaultSettings = () => ({
   limitMode: 'daily',

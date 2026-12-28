@@ -425,5 +425,5 @@ function start() {
 }
 start();
 // 다른 탭에서 바꾼 내용을 덮어쓰지 않도록 다시 읽는다.
-addEventListener('storage', (e) => { if (e.key === null || e.key.startsWith('emro-bizplay')) { document.querySelectorAll('dialog').forEach((d) => d.close()); ui.selected = null; start(); } });
+addEventListener('storage', (e) => { if (e.key === null || e.key.startsWith('emro-lunch-helper')) { document.querySelectorAll('dialog').forEach((d) => d.close()); ui.selected = null; start(); } });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

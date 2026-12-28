@@ -25,7 +25,7 @@
 
 ```sh
 npm test    # 계산·가져오기 테스트
-npm start   # http://localhost:4173/emro-bizplay/
+npm start   # http://localhost:4173/emro-lunch-helper/
 ```
 
 | 파일 | 역할 |
