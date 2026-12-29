@@ -2,7 +2,7 @@
 name: android
 on:
   push:
-    branches: [main, 'feat/**']
+    branches: [main, 'feat/**', 'fix/**']
     paths: ['android/**', 'js/**', 'css/**', 'index.html', 'icons/**', '.github/workflows/android.yml']
     tags: ['app-*']
 permissions:
