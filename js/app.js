@@ -2,7 +2,8 @@ import * as C from './calc.js';
 import { HOLIDAYS, hasHolidayData } from './holidays.js';
 import { h } from './dom.js';
 import * as I from './importer.js';
-import { cardsIn, readInbox } from './inbox.js';
+import { masked } from './chat.js';
+import { cardsIn, countInbox, readInbox } from './inbox.js';
 import { parseSms } from './sms.js';
 import * as store from './store.js';
 import { MARK, fromLink } from './transfer.js';
@@ -177,14 +178,18 @@ let unknownCards = [];
 let checkedAt = '';
 
 /** 문자함과 방금 온 문자를 읽어 회사 카드 결제를 넣는다. 카드를 고른 직후에는 지난 문자 전체를, 그 뒤로는 지난 기간부터 읽는다. */
-function syncSms(everything = false) {
+function syncSms(everything = data.inboxRead < store.INBOX_VERSION) {
   if (!native) return;
   native.setEnabled(data.settings.autoSms);
   const incoming = JSON.parse(native.takeIncoming());
   if (!data.settings.autoSms || !native.hasSms()) return;
   const since = everything ? 0 : new Date(`${C.periodDays(C.shiftMonth(currentPeriod(), -1), data.settings)[0]}T00:00:00`).getTime();
-  const { fresh, keys, unknown } = readInbox([...incoming, ...readSince(since)], data);
+  const messages = [...incoming, ...readSince(since)];
+  const { fresh, keys, unknown } = readInbox(messages, data);
+  const justNow = messages.filter((m) => Date.now() - m.at < 600000);
+  const newCard = fresh.length ? false : readInbox(justNow, data).unknown.length > 0;
   unknownCards = unknown;
+  if (everything) data.inboxRead = store.INBOX_VERSION;
   checkedAt = new Date().toTimeString().slice(0, 5);
   if (keys.length) {
     data.records.push(...fresh.map((r) => ({ id: uid(), ...r })));
@@ -192,12 +197,11 @@ function syncSms(everything = false) {
   }
   // 열려 있는 입력 창 뒤의 화면만 다시 그린다.
   commit(fresh.length ? `문자에서 ${fresh.length}건 넣었어요` : '');
-  if (!incoming.length) return;
-  if (fresh.length) {
+  if (fresh.length) { // 화면을 보고 있을 때는 앱이 알림을 띄우지 않는다
     const s = C.monthSummary(currentPeriod(), data, today());
     const r = fresh.at(-1);
-    native.post(`${r.merchant} ${won(r.amount)} ${r.type === 'cancel' ? '취소' : '사용'}${r.category === 'other' ? ' (중식대 아님)' : ''}`, s.remaining === null ? '중식대 기준 금액을 설정해 주세요' : `${s.over ? '한도 초과' : '남은 중식대'} ${won(Math.abs(s.remaining))}`);
-  } else if (unknown.length) native.post('새 카드의 결제 문자가 왔어요', '눌러서 회사 카드인지 골라 주세요');
+    native.post(`${r.merchant} ${won(r.amount)} ${r.type === 'cancel' ? '취소' : '사용'}${r.category === 'other' ? ' (중식대 아님)' : ''}${fresh.length > 1 ? ` 외 ${fresh.length - 1}건` : ''}`, s.remaining === null ? '중식대 기준 금액을 설정해 주세요' : `${s.over ? '한도 초과' : '남은 중식대'} ${won(Math.abs(s.remaining))}`);
+  } else if (newCard) native.post('새 카드의 결제 문자가 왔어요', '눌러서 회사 카드인지 골라 주세요');
 }
 function cardDialog() {
   const cards = cardsIn(readSince(0), data.settings);
@@ -230,7 +234,20 @@ function smsStatus() {
   if (!data.settings.autoSms) return box('', '카드 결제 문자를 읽어 자동으로 넣을 수 있어요.', '켜기', enableSms);
   if (!native.hasSms()) return box('warn', '문자 권한이 꺼져 있어 자동으로 넣지 못하고 있어요.', '허용', () => native.requestSms());
   if (unknownCards.length) return box('warn', `새 카드의 결제 문자가 있어요: ${unknownCards.join(', ')}`, '고르기', openCards);
-  return box('', `결제 문자를 자동으로 넣고 있어요. 마지막 확인 ${checkedAt}`, '지금 확인', () => { syncSms(); toast('문자함을 확인했어요'); });
+  return box('', `결제 문자를 자동으로 넣고 있어요. 마지막 확인 ${checkedAt}`, '지금 확인', () => { toast('문자함 전체를 읽고 있어요'); setTimeout(() => { const before = data.records.length; syncSms(true); if (data.records.length === before) toast('새로 넣을 결제가 없어요'); }, 60); });
+}
+/** 빠진 문자가 있을 때 어디서 막혔는지 보여 준다. */
+function inboxDialog() {
+  const n = countInbox(readSince(0), data.settings);
+  const state = native.chatState();
+  const ok = state.startsWith('ok:');
+  const rows = [['일반 문자', n.sms], ['긴 문자(LMS)', n.mms], ['채팅+(RCS)', n.chat]];
+  const report = [`안드로이드 ${navigator.userAgent.match(/Android [^;)]+/)?.[0] || ''}`, ...rows.map(([l, [a, b]]) => `${l}: ${a} / ${b}`), `채팅+ 상태: ${state}`, n.missed && `읽지 못한 채팅+ 견본:\n${masked(n.missed)}`].filter(Boolean).join('\n');
+  openDialog('문자 확인 결과', () => h('div', { class: 'stack' },
+    h('ul', { class: 'list' }, rows.map(([l, [found, read]]) => h('li', { class: 'item' }, h('span', { class: 'grow' }, l), h('span', { class: 'num' }, l.startsWith('채팅') && !ok ? '읽지 못함' : found === read ? `결제 ${read}건` : `결제 ${read}건, 결제 아님 ${found - read}건`)))),
+    !ok && h('p', {}, '이 휴대폰에서는 채팅+ 메시지를 읽지 못했어요. 메시지 앱 설정에서 채팅+를 끄면 다음 결제부터 일반 문자로 와서 자동으로 들어가요.'),
+    h('p', { class: 'muted small' }, '아직 빠진 결제가 있으면 진단 정보를 복사해 개발한 사람에게 보내 주세요. 숫자와 상호, 이름은 다른 글자로 바꿔서 복사해요.'),
+    h('div', { class: 'row end' }, btn('진단 정보 복사', () => { native.copy(report); toast('복사했어요'); }, 'primary'))));
 }
 const deniedDialog = () => confirmDialog('문자 권한이 필요해요', [
   '권한 창이 뜨지 않거나 막혔다면 앱 정보에서 직접 켤 수 있어요.',
@@ -513,7 +530,7 @@ function settingsView() {
       h('p', { class: 'muted small' }, '시간 정보가 없는 내역은 중식대로 분류해요.'))),
     native && h('section', {}, h('div', { class: 'panel' }, h('h2', {}, '문자 자동 확인'),
       s.autoSms ? [h('p', { class: 'small' }, `회사 카드: ${Object.keys(s.smsCards).filter((c) => s.smsCards[c]).join(', ') || '없음'}`),
-        h('div', { class: 'row' }, btn('카드 고르기', openCards), btn('끄기', () => { s.autoSms = false; native.setEnabled(false); commit('자동 확인을 껐어요'); }))]
+        h('div', { class: 'row' }, btn('카드 고르기', openCards), btn('문자 확인 결과', () => { toast('문자함을 읽고 있어요'); setTimeout(inboxDialog, 60); }), btn('끄기', () => { s.autoSms = false; native.setEnabled(false); commit('자동 확인을 껐어요'); }))]
         : btn('켜기', enableSms),
       btn('승인 문자 직접 붙여넣기', pasteSms))),
     h('section', {}, h('div', { class: 'panel' }, h('h2', {}, '데이터'),

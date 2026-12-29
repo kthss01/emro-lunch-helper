@@ -6,7 +6,7 @@ const NOT_PAYMENT = /거절|승인\s*불가|한도\s*초과|인증번호|입금|
 const PAYMENT = /승인|취소|카드|일시불|할부|체크|사용|누적/;
 // 결제 금액이 아닌 숫자
 const OTHER_AMOUNT = [
-  /(?:누적|잔액|잔여|한도|가용|이용\s*가능|사용\s*가능)[^\d]{0,16}\d[\d,]*\s*원/g,
+  /(?:누적|잔액|잔여|한도|가용|이용\s*가능|사용\s*가능|가능\s*액)[^\d]{0,16}\d[\d,]*\s*원/g,
   /누적[^\d]{0,10}\d[\d,]*(?![\d/:.])/g,
   /(?:할인|적립|포인트)\s*(?:금액)?\s*:?\s*\d[\d,]*\s*[원pP점]/g,
 ];
@@ -31,7 +31,7 @@ const NOISE = [
 const trim = (s) => s.replace(/\(\s*\)/g, ' ').replace(/\s+/g, ' ').replace(/^[\s/,:;|·-]+|[\s/,:;|·-]+$/g, '');
 
 function findMerchant(text) {
-  const labeled = text.match(/(?:가맹점명?|사용처|이용처)\s*[::]\s*([^\n]+)/);
+  const labeled = text.match(/(?:가맹점명?|사용처|이용처)\s*[::]\s*([^\n]+)/) || text.match(/(?:^|\n)[ \t]*(?:가맹점명?|사용처|이용처)\s+([^\n]+)/);
   let s = labeled ? labeled[1] : text;
   for (const re of NOISE) s = s.replace(re, '\n');
   const parts = s.split(/(\u0001)|\n/).filter(Boolean).map((p) => (p === '\u0001' ? p : trim(p)));

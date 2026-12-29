@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cardsIn, keyOf, readInbox } from '../js/inbox.js';
+import { masked } from '../js/chat.js';
+import { cardsIn, countInbox, keyOf, readInbox } from '../js/inbox.js';
 import { cardOf } from '../js/sms.js';
 import { emptyData, sanitize } from '../js/store.js';
 
@@ -45,6 +46,47 @@ test('방송으로 받은 문자와 문자함의 같은 문자는 한 번만, �
 test('여러 해의 문자: 연도는 받은 날짜로 정한다', () => {
   const d = make(), old = (y) => ({ ...corp(20), at: new Date(y, 11, 20, 12, 11).getTime(), body: corp(20, `가상식당${y}`).body });
   assert.deepEqual(readInbox([old(2026), old(2024), old(2025)], d).fresh.map((r) => r.date), ['2024-12-20', '2025-12-20', '2026-12-20']);
+});
+/* 채팅+(RCS) 카드 메시지. 휴대폰 화면과 공개된 openrichcard 규격을 보고 만든 것이다. */
+const cell = (text) => ({ widget: 'TextView', text, textSize: '14dp' });
+const rows = (d, shop, won) => [['금액', won + '원'], ['카드', '하나1234'], ['회원명', '홍*동'], ['거래구분', '일시불'], ['거래시간', `12/${d} 11:50`], ['사용처', shop], ['가능액', '187,660원']];
+const wrap = (d, title, children) => ({ kind: 'chat', at: at(d, 11, 50), from: '15880000', body: JSON.stringify({ messageHeader: '[Web발신]', openrichcardMessage: { layout: { widget: 'LinearLayout', children: [cell(title), ...children] }, suggestions: [{ action: { displayText: '고객센터' } }] } }) });
+const chat = (d, shop = '가상밥집', won = '13,570', title = '승인') => wrap(d, title, rows(d, shop, won).map((r) => ({ widget: 'LinearLayout', children: r.map(cell) })));
+const HANA = { '하나카드 1234': true };
+test('채팅+ 카드 메시지: 줄 배치, 두 열 배치, 겹쳐 담긴 JSON, 설명문', () => {
+  const r = rows(17, '가상밥집', '13,570');
+  const columns = wrap(17, '승인', [0, 1].map((i) => ({ widget: 'LinearLayout', children: r.map((x) => cell(x[i])) })));
+  const nested = { ...chat(17), body: JSON.stringify({ message: chat(17).body }) };
+  const card = { ...chat(17), body: JSON.stringify({ message: { generalPurposeCard: { content: { title: '승인', description: r.map((x) => x.join(' : ')).join('\n') } } } }) };
+  for (const m of [chat(17), columns, nested, card]) {
+    const { fresh } = readInbox([m], make(HANA));
+    assert.deepEqual(fresh.map((x) => [x.date, x.time, x.merchant, x.amount, x.type]), [['2026-12-17', '11:50', '가상밥집', 13570, 'approve']], m.body);
+    assert.doesNotMatch(JSON.stringify(fresh), /홍|1234/);
+  }
+  assert.equal(readInbox([chat(17, '가상밥집', '13,570', '승인취소')], make(HANA)).fresh[0].type, 'cancel');
+  assert.deepEqual(readInbox([{ ...chat(17), body: '{"깨진' }], make(HANA)).fresh, []);
+});
+test('같은 카드의 문자와 채팅+를 한 카드로 보고, 양쪽에 저장된 같은 결제는 한 번만 넣는다', () => {
+  const sms = { body: '[Web발신]\n하나1234 승인 홍*동\n13,570원 일시불 12/17 11:50\n가상밥집 가능액187,660원', at: at(17, 11, 50), from: '15880000', kind: 'sms' };
+  assert.deepEqual([...cardsIn([sms, chat(18)], make().settings)], [['하나카드 1234', 2]]);
+  const d = make(HANA);
+  assert.deepEqual(apply(d, readInbox([chat(18), chat(17), sms], d)).fresh.map((r) => r.date), ['2026-12-17', '2026-12-18']);
+  assert.equal(readInbox([chat(18), chat(17), sms], d).fresh.length, 0);
+});
+test('날짜가 없는 문자는 글자가 같아도 받은 날마다 넣는다', () => {
+  const m = (d) => ({ body: '하나1234 승인 8,500원 가상김밥', at: at(d), from: '1' }), d = make(HANA);
+  assert.deepEqual(apply(d, readInbox([m(15), m(16), m(17), m(17)], d)).fresh.map((r) => r.date), ['2026-12-15', '2026-12-16', '2026-12-17']);
+  assert.equal(readInbox([m(15), m(16)], d).fresh.length, 0);
+});
+test('확인 결과와 가린 견본', () => {
+  const odd = { ...chat(17), body: JSON.stringify({ layout: { children: ['승인', '카드', '하나1234', '사용처', '가상밥집 CAFE'].map(cell) } }) };
+  const n = countInbox([corp(14), chat(17), odd], make().settings);
+  assert.deepEqual([n.sms, n.mms, n.chat], [[1, 1], [0, 0], [2, 1]]);
+  assert.equal(masked(n.missed), '승인\n카드\n가가0000\n사용처\n가가가가 aaaa');
+});
+test('앱 1.1 이 상호에 붙인 가능액을 지운다', () => {
+  const d = make(); d.records.push({ id: 'x', date: '2026-12-16', time: '12:05', merchant: '가상국밥 가능액200,000원', amount: 11000, type: 'approve', category: 'lunch', approvalNo: '', memo: '' });
+  assert.equal(sanitize(d).records[0].merchant, '가상국밥');
 });
 test('저장값: 원문이 없고 이상한 설정은 버린다', () => {
   const d = make(); apply(d, readInbox([corp(14)], d));

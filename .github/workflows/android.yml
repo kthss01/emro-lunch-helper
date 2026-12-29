@@ -22,6 +22,7 @@ jobs:
           openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=test -keyout "$RUNNER_TEMP/k.pem" -out "$RUNNER_TEMP/c.pem" 2>/dev/null
           openssl pkcs12 -export -name app -inkey "$RUNNER_TEMP/k.pem" -in "$RUNNER_TEMP/c.pem" -out "$KEY_FILE" -passout env:KEY_PASS
           android/build.sh 1 --debug-mode
+          bash android/test-im/build.sh
       - name: 가상 휴대폰 켜기
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules

@@ -23,6 +23,7 @@ const FORMATS = {
   '이름표': '[Web발신]\n[법인카드 승인]\n카드: 1234-****-****-5678\n일시: 2026-12-28 12:10:33\n금액: 8,500원\n가맹점명: 가상김밥 본점\n문의 1588-1234',
   '한글 날짜': '우리카드 승인 12월 28일 12시 10분 가상김밥 본점 8,500원 일시불',
 };
+FORMATS['하나 가능액'] = '[Web발신]\n하나1234 승인 홍*동\n8,500원 일시불 12/28 12:10\n가상김밥 본점 가능액200,000원';
 for (const [name, text] of Object.entries(FORMATS)) test(`승인 문자: ${name}`, () => {
   assert.deepEqual(brief(text), expected);
   assert.doesNotMatch(JSON.stringify(read(text)), /1234|홍|1\*2/);

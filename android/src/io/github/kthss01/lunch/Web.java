@@ -13,6 +13,8 @@ import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
@@ -54,6 +56,25 @@ final class Web {
             }
         });
     }
+    /** 새 문자를 내역에 넣는다. 앱이 떠 있으면 그 화면이, 아니면 화면 없는 WebView 가 처리한다. 메인 스레드에서 부른다. */
+    static void sync(Context c, long limitMs, Runnable done) {
+        if (MainActivity.current != null) { MainActivity.current.signal("sync"); done.run(); return; }
+        Handler main = new Handler(Looper.getMainLooper());
+        Web web = new Web(c.getApplicationContext(), null);
+        Runnable finish = new Runnable() {
+            private boolean finished;
+            @Override public void run() {
+                if (finished) return;
+                finished = true;
+                main.removeCallbacks(this);
+                web.view.destroy();
+                done.run();
+            }
+        };
+        web.onFinished = () -> main.post(finish);
+        main.postDelayed(finish, limitMs);
+        web.load();
+    }
     void load() { view.loadUrl("https://" + HOST + "/index.html"); }
     void signal(String name) { view.evaluateJavascript("dispatchEvent(new CustomEvent('lunch-native',{detail:'" + name + "'}))", null); }
 
@@ -88,7 +109,8 @@ final class Web {
         }
         @JavascriptInterface public String readMessages(double since) { return hasSms() ? Messages.since(context, (long) since) : "[]"; }
         @JavascriptInterface public String takeIncoming() { return Messages.takeIncoming(); }
-        @JavascriptInterface public void setEnabled(boolean on) { context.getSharedPreferences("app", Context.MODE_PRIVATE).edit().putBoolean("autoSms", on).apply(); }
+        @JavascriptInterface public void setEnabled(boolean on) { context.getSharedPreferences("app", Context.MODE_PRIVATE).edit().putBoolean("autoSms", on).apply(); ChatWatch.set(context, on); }
+        @JavascriptInterface public String chatState() { return hasSms() ? Messages.chatState(context) : "권한 없음"; }
         @JavascriptInterface public String takeShared() { return activity == null ? "" : activity.takeShared(); }
         @JavascriptInterface public void saveFile(String name, String text) { if (activity != null) activity.runOnUiThread(() -> activity.saveFile(name, text)); }
         @JavascriptInterface public void copy(String text) { context.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("", text)); }

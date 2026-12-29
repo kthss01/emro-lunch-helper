@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 가상 휴대폰에는 삼성 메시지가 없다. 삼성의 채팅+ 저장소(content://im/chat)를 흉내 내는 시험 전용 앱. 배포하지 않는다. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.kthss01.lunch.testim">
+  <application android:label="im" android:hasCode="true">
+    <provider android:name=".Im" android:authorities="im" android:exported="true" android:readPermission="android.permission.READ_SMS" />
+  </application>
+</manifest>

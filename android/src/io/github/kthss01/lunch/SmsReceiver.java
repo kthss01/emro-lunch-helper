@@ -3,8 +3,6 @@ package io.github.kthss01.lunch;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
-import android.os.Handler;
-import android.os.Looper;
 import android.provider.Telephony;
 import android.telephony.SmsMessage;
 
@@ -26,22 +24,7 @@ public class SmsReceiver extends BroadcastReceiver {
         if (!Messages.looksLikePayment(body.toString())) return; // 다른 문자는 웹 코드에도 넘기지 않는다
         Messages.addIncoming(body.toString(), System.currentTimeMillis(), from);
 
-        if (MainActivity.current != null) { MainActivity.current.signal("sync"); return; }
         PendingResult result = goAsync();
-        Handler main = new Handler(Looper.getMainLooper());
-        Web web = new Web(context.getApplicationContext(), null);
-        Runnable finish = new Runnable() {
-            private boolean done;
-            @Override public void run() {
-                if (done) return;
-                done = true;
-                main.removeCallbacks(this);
-                web.view.destroy();
-                result.finish();
-            }
-        };
-        web.onFinished = () -> main.post(finish);
-        main.postDelayed(finish, LIMIT_MS); // 늦으면 다음에 앱을 열 때 문자함에서 읽는다
-        web.load();
+        Web.sync(context, LIMIT_MS, result::finish); // 늦으면 다음에 앱을 열 때 문자함에서 읽는다
     }
 }
